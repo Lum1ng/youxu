@@ -22,7 +22,7 @@ def main():
         program=stage/'Contents/Resources/program'
         for file in ['server.py','launcher.py']:shutil.copy2(ROOT/file,program/file)
         shutil.copytree(ROOT/'web',program/'web',dirs_exist_ok=True)
-        info['CFBundleShortVersionString']='1.4.0'
+        info['CFBundleShortVersionString']='1.5.2'
         info['CFBundleVersion']=str(max(4,int(info.get('CFBundleVersion','0'))+1))
         (stage/'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         run('/usr/bin/codesign','--force','--sign','-','--identifier',BUNDLE_ID,stage)

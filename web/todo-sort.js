@@ -1,10 +1,10 @@
 import {moveTodo} from './model.js';
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const attrs=(todo,scope,owner)=>`data-sort-scope="${scope}" data-sort-owner="${esc(owner)}" data-todo-ref="${esc(todo.id)}"`;
-export const todoHandle=(todo,scope,owner='')=>`<button type="button" class="todo-grip" data-todo-drag="${esc(todo.id)}" ${attrs(todo,scope,owner)} aria-label="拖动待办：${esc(todo.text||'未填写待办')}" title="拖动调整待办顺序">⠿</button>`;
+export const todoHandle=(todo,scope,owner='')=>`<button type="button" class="todo-grip" data-todo-drag="${esc(todo.id)}" ${attrs(todo,scope,owner)} aria-label="拖动待办：${esc(todo.text||'未填写待办')}" title="${scope==='card'?'拖到日期标题或时间轴空白处排期；拖到其他待办上调整顺序':'拖动调整待办顺序'}">⠿</button>`;
 export const todoControls=(todo,index,count,scope,owner='')=>`<div class="todo-row-actions"><button type="button" data-sort-todo="up" ${attrs(todo,scope,owner)} aria-label="上移待办：${esc(todo.text||'未填写待办')}" ${index===0?'disabled':''}>上移</button><button type="button" data-sort-todo="down" ${attrs(todo,scope,owner)} aria-label="下移待办：${esc(todo.text||'未填写待办')}" ${index===count-1?'disabled':''}>下移</button></div>`;
 
-export function installTodoSorting({getList,readEditor,canEdit,onReorder}){
+export function installTodoSorting({getList,readEditor,canEdit,onReorder,getScheduleTarget,onSchedulePreview,onSchedule}){
   let drag=null;
   const rowSelector='.todo-row,.todo-edit-row';
   const idOf=row=>row.dataset.todoId??row.dataset.id;
@@ -30,26 +30,40 @@ export function installTodoSorting({getList,readEditor,canEdit,onReorder}){
   const clearTargets=()=>document.querySelectorAll('.todo-drop-before,.todo-drop-after').forEach(row=>row.classList.remove('todo-drop-before','todo-drop-after'));
   function targetAt(x,y){
     const row=document.elementFromPoint(x,y)?.closest(rowSelector);
-    if(!row||row===drag?.row||row.parentElement!==drag?.container)return null;
-    const rect=row.getBoundingClientRect();return {row,id:idOf(row),after:y>rect.top+rect.height/2};
+    if(row&&row!==drag?.row&&row.closest('#todoEditor,.todo-list')===drag?.container){
+      const rect=row.getBoundingClientRect();return {kind:'order',row,id:idOf(row),after:y>rect.top+rect.height/2};
+    }
+    if(row||drag?.scope!=='card')return null;
+    return getScheduleTarget?.(drag,x,y)||null;
   }
   document.addEventListener('pointermove',event=>{
     if(!drag||drag.pointerId!==event.pointerId)return;
     if(!drag.active&&Math.hypot(event.clientX-drag.x,event.clientY-drag.y)>6){
-      drag.active=true;drag.ghost=drag.row.cloneNode(true);drag.ghost.classList.add('todo-drag-ghost');drag.ghost.setAttribute('aria-hidden','true');drag.ghost.style.width=`${drag.row.getBoundingClientRect().width}px`;document.body.append(drag.ghost);drag.row.classList.add('todo-dragging');document.body.classList.add('is-dragging');
+      drag.active=true;drag.ghost=drag.row.cloneNode(true);drag.ghost.classList.add('todo-drag-ghost');drag.ghost.setAttribute('aria-hidden','true');drag.ghost.style.width=`${drag.scope==='card'?Math.min(260,drag.row.getBoundingClientRect().width):drag.row.getBoundingClientRect().width}px`;document.body.append(drag.ghost);drag.row.classList.add('todo-dragging');document.body.classList.add('is-dragging');
     }
     if(!drag.active)return;event.preventDefault();
     drag.ghost.style.left=`${event.clientX-12}px`;drag.ghost.style.top=`${event.clientY+12}px`;
-    clearTargets();const target=targetAt(event.clientX,event.clientY);if(target)target.row.classList.add(target.after?'todo-drop-after':'todo-drop-before');
+    clearTargets();const target=targetAt(event.clientX,event.clientY);
+    if(target?.kind==='order')target.row.classList.add(target.after?'todo-drop-after':'todo-drop-before');
+    onSchedulePreview?.(drag,target?.kind==='schedule'?target:null);
+    let badge=drag.ghost.querySelector('.todo-drag-date');
+    if(target?.kind==='schedule'){
+      if(!badge){badge=document.createElement('span');badge.className='todo-drag-date';drag.ghost.append(badge);}
+      badge.textContent=target.valid?`安排到 ${target.date}`:target.message;badge.classList.toggle('invalid',!target.valid);
+    }else badge?.remove();
     const dialog=drag.handle.closest('dialog');
     if(dialog){const rect=dialog.getBoundingClientRect();if(event.clientY>rect.bottom-60)dialog.scrollTop+=16;else if(event.clientY<rect.top+55)dialog.scrollTop-=16;}
     else if(event.clientY>innerHeight-55)window.scrollBy(0,16);else if(event.clientY<55)window.scrollBy(0,-16);
+    if(drag.scope==='card'){
+      const scroller=document.querySelector('#boardScroll'),rect=scroller?.getBoundingClientRect();
+      if(rect&&event.clientY>rect.top&&event.clientY<rect.bottom){if(event.clientX>rect.right-45)scroller.scrollLeft+=18;else if(event.clientX<rect.left+45)scroller.scrollLeft-=18;}
+    }
   },{passive:false});
   function finish(target){
     if(!drag)return;const current=drag;drag=null;
-    current.ghost?.remove();current.row.classList.remove('todo-dragging');clearTargets();document.body.classList.remove('is-dragging');
+    current.ghost?.remove();current.row.classList.remove('todo-dragging');clearTargets();onSchedulePreview?.(current,null);document.body.classList.remove('is-dragging');
     if(current.handle.hasPointerCapture(current.pointerId))current.handle.releasePointerCapture(current.pointerId);
-    if(current.active&&target)apply(current,current.list,target.id,target.after);
+    if(current.active&&target){if(target.kind==='schedule')onSchedule?.(current,target);else apply(current,current.list,target.id,target.after);}
   }
   document.addEventListener('pointerup',event=>{if(drag?.pointerId===event.pointerId)finish(drag.active?targetAt(event.clientX,event.clientY):null);});
   document.addEventListener('pointercancel',()=>finish(null));

@@ -40,6 +40,8 @@ export function moveTask(tasks,id,date,targetId=null,after=false){
   destination.splice(index,0,item);
   destination.sort(completionOrder);
   Object.assign(item,{date,startDate:date,endDate:shiftedDate(date,duration)});
+  const offset=dayDistance(oldDate,date);
+  for(const todo of item.todos||[])if(todo.startDate){const end=todo.endDate||todo.startDate;todo.startDate=shiftedDate(todo.startDate,offset);todo.endDate=shiftedDate(end,offset);}
   destination.forEach((t,i)=>t.order=i);
   if(oldDate!==date) tasksStartingOn(tasks,oldDate).forEach((t,i)=>t.order=i);
   return true;
@@ -68,6 +70,16 @@ export function moveTodo(todos,id,targetId,after=false){
   todos.splice(destination,0,todo);
   return from!==destination;
 }
+export function scheduleTodo(task,id,date){
+  const todo=task?.todos.find(item=>item.id===id);if(!todo)return false;
+  if(!validDate(date))throw Error('请拖到有效的日历日期');
+  const duration=todo.startDate?dayDistance(todo.startDate,todo.endDate||todo.startDate):0;
+  const endDate=shiftedDate(date,duration);
+  if(date<startDateOf(task)||endDate>endDateOf(task))throw Error('小步骤需排在所属事项日期内，事项日期保持不变');
+  if(todo.startDate===date&&(todo.endDate||date)===endDate)return false;
+  Object.assign(todo,{startDate:date,endDate,start:todo.start||'',end:todo.end||''});
+  return true;
+}
 export function toggleTask(task){
   if(!task.done){ task.beforeDone=task.todos.map(t=>({id:t.id,done:t.done})); task.todos.forEach(t=>t.done=true); task.done=true; }
   else {task.done=false; const prior=new Map((task.beforeDone||[]).map(t=>[t.id,t.done]));task.todos.forEach(t=>t.done=prior.get(t.id)??false);delete task.beforeDone;}
@@ -78,6 +90,22 @@ export function toggleTodo(task,id){
   if(task.done&&!todo.done){task.done=false;delete task.beforeDone;}
 }
 function validDate(key){return typeof key==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(key)&&!isNaN(parseDate(key))&&dateKey(parseDate(key))===key;}
+export function todoSchedule(todo,from,to){
+  const startDate=todo.startDate??'',endDate=todo.endDate||startDate,start=todo.start??'',end=todo.end??'';
+  if(!startDate&&!endDate&&!start&&!end)return {};
+  if(!validDate(startDate)||!validDate(endDate)||endDate<startDate)throw Error('小步骤请填写有效的开始日期和结束日期');
+  if(startDate<from||endDate>to)throw Error('小步骤的日期需要在所属事项的开始、结束日期内');
+  if([start,end].some(time=>typeof time!=='string'||(time!==''&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))||(startDate===endDate&&start&&end&&end<=start))throw Error('小步骤的结束时间需要晚于开始时间');
+  return {startDate,endDate,start,end};
+}
+// Scheduled steps are derived views of the same todo, never duplicate records.
+export function calendarEntries(tasks){
+  return tasks.flatMap(task=>[task,...(task.todos||[]).filter(todo=>todo.startDate).map((todo,index)=>({
+    id:JSON.stringify([task.id,todo.id]),title:todo.text||'图片步骤',date:todo.startDate,startDate:todo.startDate,endDate:todo.endDate||todo.startDate,
+    start:todo.start||'',end:todo.end||'',color:task.color,order:task.order+(index+1)/1000,done:!!(todo.done||task.done),
+    _parentId:task.id,_todoId:todo.id,_parentTitle:task.title
+  }))]);
+}
 export function validateTasks(value){
   if(!Array.isArray(value)||value.length>20000)throw Error('备份中的事项列表无效');
   const ids=new Set();
@@ -85,13 +113,14 @@ export function validateTasks(value){
     if(!t||typeof t.id!=='string'||!t.id||ids.has(t.id))throw Error('事项编号重复或无效');
     ids.add(t.id);
     if(typeof t.title!=='string'||!t.title.trim()||t.title.length>1000)throw Error('事项标题无效');
+    const notes=t.notes??'';if(typeof notes!=='string'||notes.length>4000)throw Error('事项备注最多 4000 字');
     const startDate=startDateOf(t),endDate=endDateOf(t);
     if(!validDate(startDate)||!validDate(endDate)||endDate<startDate)throw Error('事项开始或结束日期无效');
     const start=t.start??'',end=t.end??'';
     if([start,end].some(time=>typeof time!=='string'||(time!==''&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))||(endDate===startDate&&start&&end&&end<=start))throw Error('已填写的时间需有效，结束时间需要晚于开始时间');
     if(!Array.isArray(t.todos)||t.todos.length>500)throw Error('待办列表无效');
     const todoIds=new Set();
-    const todos=t.todos.map(x=>{if(!x||typeof x.id!=='string'||!x.id||todoIds.has(x.id)||typeof x.text!=='string'||x.text.length>2000)throw Error('待办内容无效');const images=validateTodoImages(x.images);if(!x.text.trim()&&!images.length)throw Error('待办内容无效');todoIds.add(x.id);return{id:x.id,text:x.text,done:!!x.done,...(images.length?{images}:{})};});
-    return {id:t.id,title:t.title,date:startDate,startDate,endDate,start,end,color:['green','blue','orange','purple'].includes(t.color)?t.color:'green',order:Number.isFinite(t.order)?t.order:i,done:!!t.done,todos,...(Array.isArray(t.beforeDone)?{beforeDone:t.beforeDone.filter(x=>x&&typeof x.id==='string').map(x=>({id:x.id,done:!!x.done}))}:{})};
+    const todos=t.todos.map(x=>{if(!x||typeof x.id!=='string'||!x.id||todoIds.has(x.id)||typeof x.text!=='string'||x.text.length>2000)throw Error('待办内容无效');const images=validateTodoImages(x.images);if(!x.text.trim()&&!images.length)throw Error('待办内容无效');todoIds.add(x.id);return{id:x.id,text:x.text,done:!!x.done,...(images.length?{images}:{}),...todoSchedule(x,startDate,endDate)};});
+    return {id:t.id,title:t.title,...(notes?{notes}:{}),date:startDate,startDate,endDate,start,end,color:['green','blue','orange','purple'].includes(t.color)?t.color:'green',order:Number.isFinite(t.order)?t.order:i,done:!!t.done,todos,...(Array.isArray(t.beforeDone)?{beforeDone:t.beforeDone.filter(x=>x&&typeof x.id==='string').map(x=>({id:x.id,done:!!x.done}))}:{})};
   }));
 }

@@ -16,7 +16,7 @@ export function installCalendarTools({getTasks,getAnchor,getExpandedCount,onColl
   let month=new Date(getAnchor().getFullYear(),getAnchor().getMonth(),1,12),anchorMonth='';
   grid.addEventListener('click',event=>{
     const tile=event.target.closest('[data-jump-task]');
-    if(tile){onJump(tile.dataset.jumpTask,tile.dataset.overviewDate);return;}
+    if(tile){onJump(tile.dataset.jumpTask,tile.dataset.overviewDate,tile.dataset.jumpTodo);return;}
     const day=event.target.closest('[data-overview-day]');if(day)onJumpDate(day.dataset.overviewDay);
   });
   document.querySelector('#overviewPrev').addEventListener('click',()=>{month=new Date(month.getFullYear(),month.getMonth()-1,1,12);renderOverview();});
@@ -36,11 +36,11 @@ export function installCalendarTools({getTasks,getAnchor,getExpandedCount,onColl
     if(anchorMonth!==nextAnchorMonth){month=new Date(anchor.getFullYear(),anchor.getMonth(),1,12);anchorMonth=nextAnchorMonth;}
     const days=overviewDays(getTasks(),month),today=dateKey(new Date()),active=dateKey(anchor);
     document.querySelector('#overviewMonth').textContent=`${month.getFullYear()} 年 ${month.getMonth()+1} 月`;
-    document.querySelector('#taskMiniHint').textContent=isFiltered()?'标题按颜色筛选；忙闲仍按全部颜色的未完成事项估算。点击日期看当天，点击事项定位。':'点击日期查看当天事项，点击彩色标题定位；跨天事项会显示在每天。';
+    document.querySelector('#taskMiniHint').textContent=isFiltered()?'标题按颜色筛选；忙闲仍按全部颜色的未完成事项估算。点击日期看当天，点击事项定位。':'点击日期查看当天安排，点击标题定位；小步骤按排期显示，忙闲只统计事项。';
     grid.innerHTML=days.map(day=>{
       const items=filter(day.items);
       const state=day.pending?`${day.pending}项 · ${day.label}`:day.items.length?'已完成':'空闲';
-      return `<div class="overview-day ${day.level}${day.outside?' outside':''}${day.key===today?' today':''}${day.key===active?' active-date':''}" data-overview-cell="${day.key}"><button type="button" class="overview-day-heading" data-overview-day="${day.key}" aria-label="查看 ${day.key}，${day.items.length} 项事项，${day.pending} 项未完成，${day.label}"><span class="overview-date">${day.date.getDate()}${day.key===today?'<small>今天</small>':''}</span><span class="overview-load">${state}</span><span class="overview-load-track" aria-hidden="true"><span style="width:${Math.min(100,day.pending*20)}%"></span></span></button><div class="overview-day-tasks">${items.map(task=>`<button type="button" class="overview-task ${task.color}${task.done?' is-done':''}" data-jump-task="${esc(task.id)}" data-overview-date="${day.key}" title="${esc(task.title)}" aria-label="定位 ${day.key} 的事项：${esc(task.title)}，${names[task.color]}${task.done?'，已完成':''}"><span class="mini-color-square ${task.color}" aria-hidden="true"></span><span>${esc(task.title)}</span></button>`).join('')}${!items.length?`<span class="overview-empty">${day.items.length?'无匹配颜色':'暂无安排'}</span>`:''}</div></div>`;
+      return `<div class="overview-day ${day.level}${day.outside?' outside':''}${day.key===today?' today':''}${day.key===active?' active-date':''}" data-overview-cell="${day.key}"><button type="button" class="overview-day-heading" data-overview-day="${day.key}" aria-label="查看 ${day.key}，${day.items.filter(task=>!task._todoId).length} 项事项，${day.items.filter(task=>task._todoId).length} 个已排期小步骤，${day.pending} 项未完成，${day.label}"><span class="overview-date">${day.date.getDate()}${day.key===today?'<small>今天</small>':''}</span><span class="overview-load">${state}</span><span class="overview-load-track" aria-hidden="true"><span style="width:${Math.min(100,day.pending*20)}%"></span></span></button><div class="overview-day-tasks">${items.map(task=>`<button type="button" class="overview-task ${task.color}${task.done?' is-done':''}" data-jump-task="${esc(task._parentId||task.id)}" ${task._todoId?`data-jump-todo="${esc(task._todoId)}"`:""} data-overview-date="${day.key}" title="${esc(task.title)}" aria-label="定位 ${day.key} 的事项：${esc(task.title)}，${names[task.color]}${task.done?'，已完成':''}"><span class="mini-color-square ${task.color}" aria-hidden="true"></span><span>${task._todoId?"↳ ":""}${esc(task.title)}${task._todoId?`<small class="overview-step-parent">${esc(task._parentTitle)}</small>`:""}</span></button>`).join('')}${!items.length?`<span class="overview-empty">${day.items.length?'无匹配颜色':'暂无安排'}</span>`:''}</div></div>`;
     }).join('');
     refresh();
   }

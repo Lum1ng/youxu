@@ -163,7 +163,7 @@ class HTTPTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown(); cls.server.server_close(); cls.thread.join(); cls.temp.cleanup()
-    def request(self, path, method='GET', value=None, origin=None, host=None, client='4'):
+    def request(self, path, method='GET', value=None, origin=None, host=None, client='5'):
         headers = {'Content-Type': 'application/json', 'X-Youxu-Client': client}
         if method != 'GET': headers['Origin'] = origin or self.origin
         if host: headers['Host'] = host
@@ -186,10 +186,13 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('/')[0], 200)
     def test_old_text_only_client_cannot_strip_saved_images(self):
         initial=self.request('/api/plan')[1]
-        task=item();task['todos'][0]['images']=[image()]
+        task=item();task['notes']='必须保留的备注';task['todos'][0].update(images=[image()],startDate=task['date'],start='10:00',end='11:00')
         status,saved=self.request('/api/plan','PUT',{'baseRevision':initial['revision'],'tasks':[task]})
         self.assertEqual(status,200)
-        self.assertEqual(self.request('/api/plan','PUT',{'baseRevision':saved['revision'],'tasks':[item()]},client='3')[0],426)
+        for old_client in ['3','4']:
+            self.assertEqual(self.request('/api/plan','PUT',{'baseRevision':saved['revision'],'tasks':[item()]},client=old_client)[0],426)
+        self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['notes'],'必须保留的备注')
+        self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['todos'][0]['startDate'],task['date'])
         self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['todos'][0]['images'],[image()])
 
 if __name__ == '__main__': unittest.main(verbosity=2)

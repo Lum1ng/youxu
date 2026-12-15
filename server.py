@@ -75,6 +75,9 @@ def validate_tasks(tasks):
         end_date = task.get('endDate', date)
         if not isinstance(title, str) or not title.strip() or len(title) > 1000:
             raise StoreError('事项标题无效')
+        notes = task.get('notes', '')
+        if not isinstance(notes, str) or len(notes) > 4000:
+            raise StoreError('事项备注最多 4000 字')
         try:
             for value in (date, end_date):
                 if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
@@ -103,9 +106,28 @@ def validate_tasks(tasks):
             if not text.strip() and not images:
                 raise StoreError('待办内容无效')
             todo_ids.add(tid)
-            safe_todos.append({'id': tid, 'text': text, 'done': bool(todo.get('done')), **({'images': images} if images else {})})
+            schedule = {}
+            step_date = todo.get('startDate') or ''
+            step_end_date = todo.get('endDate') or step_date
+            step_start, step_end = todo.get('start') or '', todo.get('end') or ''
+            if any((step_date, step_end_date, step_start, step_end)):
+                try:
+                    for value in (step_date, step_end_date):
+                        if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+                            raise ValueError()
+                        dt.date.fromisoformat(value)
+                    if not date <= step_date <= step_end_date <= end_date:
+                        raise ValueError()
+                except ValueError:
+                    raise StoreError('小步骤日期需要有效，并在所属事项日期范围内')
+                if not all(isinstance(t, str) and (t == '' or re.fullmatch(r'([01]\d|2[0-3]):[0-5]\d', t)) for t in (step_start, step_end)) or (step_date == step_end_date and step_start and step_end and step_end <= step_start):
+                    raise StoreError('小步骤开始与结束时间无效')
+                schedule = {'startDate': step_date, 'endDate': step_end_date, 'start': step_start, 'end': step_end}
+            safe_todos.append({'id': tid, 'text': text, 'done': bool(todo.get('done')), **({'images': images} if images else {}), **schedule})
         order = task.get('order', index)
         item = {'id': ident, 'title': title, 'date': date, 'startDate': date, 'endDate': end_date, 'start': start, 'end': end, 'color': task.get('color') if task.get('color') in ['green', 'blue', 'orange', 'purple'] else 'green', 'order': order if isinstance(order, (int, float)) and not isinstance(order, bool) and math.isfinite(order) else index, 'done': bool(task.get('done')), 'todos': safe_todos}
+        if notes:
+            item['notes'] = notes
         if isinstance(task.get('beforeDone'), list):
             item['beforeDone'] = [{'id': t['id'], 'done': bool(t.get('done'))} for t in task['beforeDone'] if isinstance(t, dict) and isinstance(t.get('id'), str)]
         result.append(item)
@@ -264,7 +286,7 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         try:
             if route == '/api/health':
-                return self._json({'app': APP_ID, 'version': 4, 'pid': os.getpid()})
+                return self._json({'app': APP_ID, 'version': 5, 'pid': os.getpid()})
             if route == '/api/session':
                 return self._json({'user': {'id': 'local-file-owner', 'name': '仅保存在本机'}})
             if route == '/api/plan':
@@ -293,7 +315,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _mutate(self, restore):
         if not self._write_ok():
             return self._json({'error': '仅允许从本机工具页面保存'}, 403)
-        if self.headers.get('X-Youxu-Client') != '4':
+        if self.headers.get('X-Youxu-Client') != '5':
             return self._json({'error': '本地工具已更新，请刷新页面后继续保存。未保存的修改仍保留在此窗口。'}, 426)
         expected = '/api/restore' if restore else '/api/plan'
         if urlsplit(self.path).path != expected:
