@@ -1,4 +1,4 @@
-import {dateKey,parseDate,addDays,monday,daysFor,tasksOn,moveTask,toggleTask,toggleTodo,validateTasks,startDateOf,endDateOf,tasksStartingOn,overlaps,layoutWeek,dayDistance,shiftedDate,calendarEntries,scheduleTodo} from './model.js';
+import {dateKey,parseDate,addDays,monday,daysFor,tasksOn,moveTask,toggleTask,toggleTodo,validateTasks,startDateOf,endDateOf,tasksStartingOn,overlaps,layoutWeek,dayDistance,shiftedDate,calendarEntries,scheduleTodo,setTodoExecutionDate} from './model.js';
 import {todoTimeline} from './todo-timeline.js';
 import { PlanSync } from './sync.js';
 import {createPlanCache} from './cache.js';
@@ -104,7 +104,7 @@ function scheduleLabel(item){
   return `${short(item.startDate)}${item.start?' '+item.start:''}${item.end?' — '+item.end:''}`;
 }
 function todoRowHTML(task,todo,index,extraClass='',style=''){
-  return `<div class="todo-row ${extraClass} ${todo.done?'is-done':''}" data-todo-id="${escape(todo.id)}" ${style?`style="${style}"`:''}>${todoHandle(todo,'card',task.id)}<button class="check ${todo.done?'checked':''}" data-todo="${escape(todo.id)}" data-task="${escape(task.id)}" aria-label="${todo.done?'取消完成':'完成待办'}：${escape(todo.text||'图片步骤')}" role="checkbox" aria-checked="${todo.done}">${todo.done?'✓':''}</button><button class="todo-label" data-todo="${escape(todo.id)}" data-task="${escape(task.id)}">${escape(todo.text||'图片步骤')}</button>${todo.startDate?`<span class="todo-schedule-label">◷ ${escape(scheduleLabel(todo))}</span>`:''}${todoControls(todo,index,task.todos.length,'card',task.id)}${todo.images?.length?`<div class="todo-card-images">${todoImagesHTML(todo)}</div>`:''}</div>`;
+  return `<div class="todo-row ${extraClass} ${todo.done?'is-done':''}" data-todo-id="${escape(todo.id)}" ${style?`style="${style}"`:''}>${todoHandle(todo,'card',task.id)}<button class="check ${todo.done?'checked':''}" data-todo="${escape(todo.id)}" data-task="${escape(task.id)}" aria-label="${todo.done?'取消完成':'完成待办'}：${escape(todo.text||'图片步骤')}" role="checkbox" aria-checked="${todo.done}">${todo.done?'✓':''}</button><button class="todo-label" data-todo="${escape(todo.id)}" data-task="${escape(task.id)}">${escape(todo.text||'图片步骤')}</button>${todoControls(todo,index,task.todos.length,'card',task.id)}${todo.images?.length?`<div class="todo-card-images">${todoImagesHTML(todo)}</div>`:''}</div>`;
 }
 function timelineHTML(task,segment){
   const layout=todoTimeline(task,segment.segmentStart,segment.segmentEnd);
@@ -160,17 +160,16 @@ function openTask(date,id=null){
 }
 function readTodoEditor(){$$('#todoEditor .todo-edit-row').forEach(row=>{
   const todo=draftTodos.find(t=>t.id===row.dataset.id);todo.text=row.querySelector('input[type=text]').value;todo.done=row.querySelector('input[type=checkbox]').checked;
-  row.querySelectorAll('[data-step-field]').forEach(input=>todo[input.dataset.stepField]=input.value);
-  todo.scheduleOpen=row.querySelector('.todo-schedule').open;
+  const input=row.querySelector('[data-step-date]'),date=input.value;
+  if(input.validity.valid&&date!==(todo.startDate||''))setTodoExecutionDate(todo,date);
 });}
-function renderTodoEditor(){$('#todoEditor').innerHTML=draftTodos.map((x,i)=>`<div class="todo-edit-row" data-id="${escape(x.id)}">${todoHandle(x,'editor')}<input type="checkbox" aria-label="完成这条待办" ${x.done?'checked':''}><input type="text" maxlength="2000" aria-label="待办内容" placeholder="写下一个具体的小步骤" value="${escape(x.text)}"><button type="button" class="todo-remove" data-remove-todo="${escape(x.id)}" aria-label="移除这条待办">×</button>${todoControls(x,i,draftTodos.length,'editor')}<details class="todo-schedule" ${x.scheduleOpen||x.startDate||x.start||x.end?'open':''}><summary>◷ ${x.startDate?'小步骤排期':'安排日期与时间（可选）'}</summary><div class="step-schedule-fields">${[['startDate','开始日期','date'],['start','开始时间','time'],['endDate','结束日期','date'],['end','结束时间','time']].map(([key,label,type])=>`<label>${label}<input type="${type}" data-step-field="${key}" aria-label="小步骤${label}" value="${escape(x[key]||'')}"></label>`).join('')}</div><p>日期留空则放在未排期区；展开待办可查看时间轴，排期需在事项日期内。</p><button type="button" class="text-button clear-step-schedule" data-clear-schedule="${escape(x.id)}">清除排期</button></details><div class="todo-image-editor">${todoImagesHTML(x,true)}</div></div>`).join('');}
+function renderTodoEditor(){$('#todoEditor').innerHTML=draftTodos.map((x,i)=>`<div class="todo-edit-row" data-id="${escape(x.id)}">${todoHandle(x,'editor')}<input type="checkbox" aria-label="完成这条待办" ${x.done?'checked':''}><input type="text" maxlength="2000" aria-label="待办内容" placeholder="写下一个具体的小步骤" value="${escape(x.text)}"><button type="button" class="todo-remove" data-remove-todo="${escape(x.id)}" aria-label="移除这条待办">×</button>${todoControls(x,i,draftTodos.length,'editor')}<div class="todo-schedule"><label class="step-date-field"><span>执行日期（可选）</span><input type="date" data-step-date min="0001-01-01" max="9999-12-31" aria-label="小步骤执行日期" value="${escape(x.startDate||'')}"></label><button type="button" class="text-button clear-step-schedule" data-clear-schedule="${escape(x.id)}" aria-label="清除小步骤执行日期" ${x.startDate?'':'disabled'}>清除</button></div><div class="todo-image-editor">${todoImagesHTML(x,true)}</div></div>`).join('');}
 $('#todoEditor').addEventListener('change',e=>{
-  if(e.target.dataset.stepField!=='startDate')return;
-  const row=e.target.closest('.todo-edit-row'),end=row.querySelector('[data-step-field=endDate]');
-  if(e.target.value&&(!end.value||end.value<e.target.value))end.value=e.target.value;
+  if(!e.target.matches('[data-step-date]'))return;
+  readTodoEditor();e.target.closest('.todo-edit-row').querySelector('[data-clear-schedule]').disabled=!e.target.value;
 });
 $('#addTodo').onclick=()=>{readTodoEditor();draftTodos.push({id:uid(),text:'',done:false});renderTodoEditor();$$('#todoEditor input[type=text]').at(-1).focus();};
-$('#todoEditor').onclick=e=>{const clear=e.target.closest('[data-clear-schedule]');if(clear){readTodoEditor();const todo=draftTodos.find(x=>x.id===clear.dataset.clearSchedule);for(const key of ['startDate','endDate','start','end'])delete todo[key];todo.scheduleOpen=false;renderTodoEditor();return;}const b=e.target.closest('[data-remove-todo]');if(b){readTodoEditor();draftTodos=draftTodos.filter(x=>x.id!==b.dataset.removeTodo);renderTodoEditor();}};
+$('#todoEditor').onclick=e=>{const clear=e.target.closest('[data-clear-schedule]');if(clear){readTodoEditor();const todo=draftTodos.find(x=>x.id===clear.dataset.clearSchedule);setTodoExecutionDate(todo,'');renderTodoEditor();return;}const b=e.target.closest('[data-remove-todo]');if(b){readTodoEditor();draftTodos=draftTodos.filter(x=>x.id!==b.dataset.removeTodo);renderTodoEditor();}};
 $('#todoEditor').addEventListener('keydown',e=>{
   // Let the IME confirm its text. Some browsers end composition before this
   // keydown, so also check 229 rather than relying on isComposing alone.

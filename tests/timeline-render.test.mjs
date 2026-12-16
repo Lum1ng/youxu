@@ -19,7 +19,7 @@ test('collapsed parent hides timeline and steps while keeping its own calendar p
  const html=render(false);assert.equal((html.match(/<article /g)||[]).length,1);assert.match(html,/grid-column:2 \/ 6;grid-row:2/);assert.match(html,/aria-expanded="false"/);assert.match(html,/class="todo-list" hidden/);assert(!html.includes('周四复核'));assert(!html.includes('timeline-step'));assert.match(html,/&lt;script&gt;/);assert(!html.includes('<script>'));
 });
 test('expanded parent contains scheduled, unscheduled and image content without separate task cards',()=>{
- const html=render(true);assert.equal((html.match(/<article /g)||[]).length,1);assert.match(html,/grid-column:2 \/ 6;grid-row:2/);assert.match(html,/timeline-step/);assert.match(html,/data-todo-id="thu" style="grid-column:3 \/ span 1;grid-row:1"/);assert.match(html,/14:00 — 16:00/);assert.match(html,/未排期 · 1 步/);assert.match(html,/未排期步骤/);assert.match(html,/<img /);assert(!html.includes('scheduled-step'));assert(!html.includes(").join('')"));
+ const html=render(true);assert.equal((html.match(/<article /g)||[]).length,1);assert.match(html,/grid-column:2 \/ 6;grid-row:2/);assert.match(html,/timeline-step/);assert.match(html,/data-todo-id="thu" style="grid-column:3 \/ span 1;grid-row:1"/);assert(!html.includes('todo-schedule-label'));assert(!html.includes('14:00 — 16:00'));assert.match(html,/未排期 · 1 步/);assert.match(html,/未排期步骤/);assert.match(html,/<img /);assert(!html.includes('scheduled-step'));assert(!html.includes(").join('')"));
 });
 
 test('an all-unscheduled parent offers date-aligned empty targets without assigning dates',()=>{

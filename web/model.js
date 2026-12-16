@@ -70,6 +70,11 @@ export function moveTodo(todos,id,targetId,after=false){
   todos.splice(destination,0,todo);
   return from!==destination;
 }
+export function setTodoExecutionDate(todo,date){
+  if(date!==''&&!validDate(date))throw Error('请填写有效的小步骤执行日期');
+  if(!date){for(const field of ['startDate','endDate','start','end'])delete todo[field];return;}
+  Object.assign(todo,{startDate:date,endDate:date,start:'',end:''});
+}
 export function scheduleTodo(task,id,date){
   const todo=task?.todos.find(item=>item.id===id);if(!todo)return false;
   if(!validDate(date))throw Error('请拖到有效的日历日期');

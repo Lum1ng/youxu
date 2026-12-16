@@ -36,7 +36,7 @@ def main():
           'CFBundleName':'有序',
           'CFBundleDisplayName':'有序',
           'CFBundlePackageType':'APPL',
-          'CFBundleShortVersionString':'1.5.2',
+          'CFBundleShortVersionString':'1.5.5',
           'CFBundleVersion':'4',
           'CFBundleIconFile':'AppIcon',
           'NSPrincipalClass':'NSApplication',
