@@ -56,6 +56,22 @@ class StoreTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = module.PlanStore(self.temp.name)
+    def test_cross_date_priority_survives_save_restart_and_single_backup(self):
+        self.store.read()
+        wide={**item('跨天事项'),'id':'wide','date':'2026-12-14','startDate':'2026-12-14','endDate':'2026-12-18','stackOrder':1}
+        friday={**item('周五优先事项'),'id':'friday','date':'2026-12-18','stackOrder':0}
+        saved=self.store.save(0,[wide,friday])
+        loaded=module.PlanStore(self.temp.name).read()
+        self.assertEqual([(t['id'],t['stackOrder']) for t in loaded['tasks']],[('wide',1),('friday',0)])
+        self.assertEqual(loaded['tasks'],saved['tasks'])
+        self.assertEqual(self.store.path.read_bytes(),self.store.backup_path.read_bytes())
+        self.assertEqual(loaded['tasks'][0]['startDate'],'2026-12-14')
+        self.assertEqual(loaded['tasks'][0]['endDate'],'2026-12-18')
+    def test_legacy_priority_migration_and_nonfinite_ranks_are_safe(self):
+        early={**item('早日期'),'id':'early','date':'2026-12-14','stackOrder':float('nan')}
+        late={**item('晚日期'),'id':'late','date':'2026-12-18','stackOrder':float('inf')}
+        loaded=module.validate_tasks([late,early])
+        self.assertEqual([(t['id'],t['stackOrder']) for t in loaded],[('late',1),('early',0)])
     def test_repeated_saves_leave_exactly_current_and_latest_backup(self):
         revision = self.store.read()['revision']
         for index in range(40):
@@ -163,7 +179,7 @@ class HTTPTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown(); cls.server.server_close(); cls.thread.join(); cls.temp.cleanup()
-    def request(self, path, method='GET', value=None, origin=None, host=None, client='5'):
+    def request(self, path, method='GET', value=None, origin=None, host=None, client='6'):
         headers = {'Content-Type': 'application/json', 'X-Youxu-Client': client}
         if method != 'GET': headers['Origin'] = origin or self.origin
         if host: headers['Host'] = host
@@ -189,7 +205,7 @@ class HTTPTests(unittest.TestCase):
         task=item();task['notes']='必须保留的备注';task['todos'][0].update(images=[image()],startDate=task['date'],start='10:00',end='11:00')
         status,saved=self.request('/api/plan','PUT',{'baseRevision':initial['revision'],'tasks':[task]})
         self.assertEqual(status,200)
-        for old_client in ['3','4']:
+        for old_client in ['3','4','5']:
             self.assertEqual(self.request('/api/plan','PUT',{'baseRevision':saved['revision'],'tasks':[item()]},client=old_client)[0],426)
         self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['notes'],'必须保留的备注')
         self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['todos'][0]['startDate'],task['date'])

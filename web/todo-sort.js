@@ -49,7 +49,7 @@ export function installTodoSorting({getList,readEditor,canEdit,onReorder,getSche
     let badge=drag.ghost.querySelector('.todo-drag-date');
     if(target?.kind==='schedule'){
       if(!badge){badge=document.createElement('span');badge.className='todo-drag-date';drag.ghost.append(badge);}
-      badge.textContent=target.valid?`安排到 ${target.date}`:target.message;badge.classList.toggle('invalid',!target.valid);
+      badge.textContent=target.valid?`安排到 ${target.date}${target.expanded?(target.follows?' · 事项日期跟随':' · 自动扩展事项'):''}`:target.message;badge.classList.toggle('invalid',!target.valid);
     }else badge?.remove();
     const dialog=drag.handle.closest('dialog');
     if(dialog){const rect=dialog.getBoundingClientRect();if(event.clientY>rect.bottom-60)dialog.scrollTop+=16;else if(event.clientY<rect.top+55)dialog.scrollTop-=16;}

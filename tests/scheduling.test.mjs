@@ -21,7 +21,7 @@ test('only scheduled steps render at their own dates and inherit parent color wi
  const step=events.find(x=>x._todoId);assert.equal(step.color,'purple');assert.equal(step._parentId,t.id);
  const keys=daysFor('week',parseDate(t.startDate)).map(dateKey),segment=layoutWeek(events,keys).find(s=>s.task._todoId);
  assert.equal(segment.start,2);assert.equal(segment.end,2);
- const day=overviewDays([t],parseDate(t.startDate)).find(d=>d.key==='2026-12-16');assert.equal(day.items.length,2);assert.equal(day.pending,1);
+ const day=overviewDays([t],parseDate(t.startDate)).find(d=>d.key==='2026-12-16');assert.equal(day.items.length,1);assert.equal(day.items[0].id,t.id);assert.equal(day.pending,1);
  assert.equal(overviewDays([t],parseDate(t.startDate)).find(d=>d.key==='2026-12-17').items.length,1);
 });
 test('moving parent shifts scheduled steps across year boundary, retaining times and completion behavior',()=>{

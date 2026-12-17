@@ -15,9 +15,10 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(SystemExit): module.stop_previous_service({'app':'youxu-local-files-v1','version':1})
             kill.assert_not_called()
     def test_upgrade_stops_only_verified_owned_server(self):
-        with patch.object(module.subprocess,'check_output',side_effect=['12345\n',str(module.ROOT/'server.py')+' --port 18765\n',str(module.os.getuid())]),patch.object(module.os,'kill') as kill,patch.object(module,'health',side_effect=urllib.error.URLError('stopped')):
+        with patch.object(module.subprocess,'check_output',side_effect=['12345\n',str(module.ROOT/'server.py')+' --port 18765\n',str(module.os.getuid())]) as inspect,patch.object(module.os,'kill') as kill,patch.object(module,'health',side_effect=urllib.error.URLError('stopped')):
             module.stop_previous_service({'app':'youxu-local-files-v1','version':1})
             kill.assert_called_once_with(12345,signal.SIGTERM)
+            self.assertEqual(inspect.call_args_list[1].kwargs['env']['LC_ALL'],'en_US.UTF-8')
 
     def test_existing_service_opens_chrome_without_starting_a_second_server(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(module,'DATA',Path(directory)),patch.object(module.Path,'is_dir',return_value=True),patch.object(module,'health',return_value={'app':'youxu-local-files-v1','version':module.VERSION}),patch.object(module.subprocess,'Popen') as spawn,patch.object(module.subprocess,'run') as run:

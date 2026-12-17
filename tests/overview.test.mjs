@@ -25,3 +25,10 @@ test('workload has clear thresholds and legacy date-only records remain visible'
   const day=overviewDays([{id:'legacy',date:'2026-12-02',done:false,order:0}],parseDate('2026-12-02')).find(d=>d.key==='2026-12-02');
   assert.equal(day.pending,1);assert.equal(day.items[0].id,'legacy');
 });
+
+test('compact month summaries contain only parent themes and ignore step counts for workload',()=>{
+  const parent={...task('theme','2026-12-15','2026-12-17'),todos:Array.from({length:12},(_,i)=>({id:'step-'+i,text:'详细待办 '+i,done:i%2===0,startDate:'2026-12-16',endDate:'2026-12-16'}))};
+  const finished={...task('done-theme','2026-12-16','2026-12-16',true),todos:[]},snapshot=structuredClone(parent);
+  const day=overviewDays([parent,finished],parseDate('2026-12-16')).find(day=>day.key==='2026-12-16');
+  assert.deepEqual(day.items.map(item=>item.title),['theme','done-theme']);assert.equal(day.pending,1);assert.equal(day.level,'light');assert(!day.items.some(item=>item._todoId));assert.deepEqual(parent,snapshot);
+});

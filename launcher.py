@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 PORT = 18765
-VERSION = 5
+VERSION = 6
 URL = 'http://127.0.0.1:' + str(PORT)
 ROOT = Path(__file__).resolve().parent
 DATA = Path.home() / 'Documents' / '有序时间管理数据'
@@ -28,7 +28,9 @@ def stop_previous_service(info):
     if len(set(pids)) != 1:
         raise SystemExit('无法确认旧版本地服务，请保留此提示并联系处理。')
     pid = int(pids[0])
-    command = subprocess.check_output(['/bin/ps', '-p', str(pid), '-o', 'command='], text=True)
+    # macOS ps escapes Chinese bundle names under the C locale. Keep exact-path
+    # verification reliable without relaxing which service may be replaced.
+    command = subprocess.check_output(['/bin/ps', '-p', str(pid), '-o', 'command='], text=True, env={**os.environ, 'LC_ALL': 'en_US.UTF-8'})
     owner = subprocess.check_output(['/bin/ps', '-p', str(pid), '-o', 'uid='], text=True).strip()
     known_servers = {str(ROOT / 'server.py'), str(Path.home() / 'Desktop' / '有序时间管理' / '程序' / 'server.py')}
     if not any(path in command for path in known_servers) or owner != str(os.getuid()):

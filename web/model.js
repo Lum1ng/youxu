@@ -21,44 +21,49 @@ export function daysFor(view,anchor){
 }
 const ordered = (a,b) => (a.order-b.order)||startDateOf(a).localeCompare(startDateOf(b))||a.id.localeCompare(b.id);
 const completionOrder = (a,b) => Number(!!a.done)-Number(!!b.done);
-export const tasksOn = (tasks,date) => tasks.filter(t=>overlaps(t,date)).sort((a,b)=>completionOrder(a,b)||ordered(a,b));
-export const tasksStartingOn = (tasks,date) => tasks.filter(t=>startDateOf(t)===date).sort((a,b)=>completionOrder(a,b)||ordered(a,b));
+const stacked = (a,b) => ((a.stackOrder??Infinity)-(b.stackOrder??Infinity))||startDateOf(a).localeCompare(startDateOf(b))||ordered(a,b);
+export const tasksOn = (tasks,date) => tasks.filter(t=>overlaps(t,date)).sort((a,b)=>completionOrder(a,b)||stacked(a,b));
+export const tasksStartingOn = (tasks,date) => tasks.filter(t=>startDateOf(t)===date).sort((a,b)=>completionOrder(a,b)||stacked(a,b));
+export const taskPeers = (tasks,task) => tasks.filter(t=>overlaps(t,startDateOf(task),endDateOf(task))&&!!t.done===!!task.done).sort(stacked);
 export function normalize(tasks){
   for(const task of tasks){task.startDate=startDateOf(task);task.endDate=endDateOf(task);task.date=task.startDate;}
-  // Keep manual priority independent of completion, so undo and reload restore it.
-  for(const date of new Set(tasks.map(startDateOf))) tasks.filter(t=>startDateOf(t)===date).sort(ordered).forEach((t,i)=>t.order=i);
+  // Preserve one manual stacking order across dates, independent of completion.
+  // Legacy records start in the same chronological order as the old calendar.
+  [...tasks].sort(stacked).forEach((t,i)=>t.stackOrder=i);
+  for(const date of new Set(tasks.map(startDateOf))) tasks.filter(t=>startDateOf(t)===date).sort(stacked).forEach((t,i)=>t.order=i);
   return tasks;
+}
+export function reorderTask(tasks,id,targetId,after=false){
+  const item=tasks.find(t=>t.id===id),target=tasks.find(t=>t.id===targetId);
+  if(!item||!target||item===target||!!item.done!==!!target.done||!overlaps(item,startDateOf(target),endDateOf(target)))return false;
+  normalize(tasks);
+  const list=[...tasks].sort(stacked),from=list.indexOf(item);
+  list.splice(from,1);const destination=list.indexOf(target)+(after?1:0);
+  if(from===destination)return false;
+  list.splice(destination,0,item);list.forEach((t,i)=>t.stackOrder=i);normalize(tasks);return true;
 }
 export function moveTask(tasks,id,date,targetId=null,after=false){
   const item=tasks.find(t=>t.id===id);
   if(!item || targetId===id) return false;
+  normalize(tasks);
   const oldDate=startDateOf(item),duration=dayDistance(oldDate,endDateOf(item));
-  const destination=tasksStartingOn(tasks,date).filter(t=>t.id!==id);
-  let index=targetId?destination.findIndex(t=>t.id===targetId):destination.length;
-  if(index<0) index=destination.length;
-  else if(targetId&&after) index++;
-  destination.splice(index,0,item);
-  destination.sort(completionOrder);
   Object.assign(item,{date,startDate:date,endDate:shiftedDate(date,duration)});
   const offset=dayDistance(oldDate,date);
   for(const todo of item.todos||[])if(todo.startDate){const end=todo.endDate||todo.startDate;todo.startDate=shiftedDate(todo.startDate,offset);todo.endDate=shiftedDate(end,offset);}
-  destination.forEach((t,i)=>t.order=i);
-  if(oldDate!==date) tasksStartingOn(tasks,oldDate).forEach((t,i)=>t.order=i);
-  return true;
+  const target=targetId?tasks.find(t=>t.id===targetId):tasksStartingOn(tasks,date).filter(t=>t!==item&&!!t.done===!!item.done).at(-1);
+  if(target)reorderTask(tasks,id,target.id,targetId?after:true);
+  normalize(tasks);return true;
 }
-// Each event occupies a real range of columns. Overlapping events get separate rows.
-// Pending rows keep their manual order; completed ranges sit below every
-// pending event they overlap, including events that start on another date.
+// A range stays one straight card. Every overlapping card below it must use a
+// lower lane, even when that leaves an empty slot on another calendar date.
 export function layoutWeek(tasks,keys){
-  const first=keys[0],last=keys.at(-1),lanes=[],lastLaneByStart=new Map(),placed=[];
-  const items=tasks.filter(t=>overlaps(t,first,last)).sort((a,b)=>completionOrder(a,b)||startDateOf(a).localeCompare(startDateOf(b))||ordered(a,b));
+  const first=keys[0],last=keys.at(-1),placed=[];
+  const items=tasks.filter(t=>overlaps(t,first,last)).sort((a,b)=>completionOrder(a,b)||stacked(a,b));
   return items.map(task=>{
     const segmentStart=startDateOf(task)<first?first:startDateOf(task),segmentEnd=endDateOf(task)>last?last:endDateOf(task);
     const start=keys.indexOf(segmentStart),end=keys.indexOf(segmentEnd);
-    let lane=(lastLaneByStart.get(startDateOf(task))??-1)+1;
-    if(task.done)for(const other of placed)if(!other.task.done&&other.start<=end&&other.end>=start)lane=Math.max(lane,other.lane+1);
-    while(lanes[lane]?.some(([a,b])=>a<=end&&b>=start))lane++;
-    (lanes[lane]??=[]).push([start,end]);lastLaneByStart.set(startDateOf(task),lane);
+    let lane=0;
+    for(const other of placed)if(other.start<=end&&other.end>=start)lane=Math.max(lane,other.lane+1);
     const segment={task,start,end,lane,segmentStart,segmentEnd,continuesBefore:startDateOf(task)<first,continuesAfter:endDateOf(task)>last};
     placed.push(segment);return segment;
   });
@@ -75,14 +80,34 @@ export function setTodoExecutionDate(todo,date){
   if(!date){for(const field of ['startDate','endDate','start','end'])delete todo[field];return;}
   Object.assign(todo,{startDate:date,endDate:date,start:'',end:''});
 }
+export function defaultTodoDate(startDate,today=dateKey(new Date())){
+  return validDate(startDate)&&startDate>today?startDate:today;
+}
+export function expandTaskToTodos(task){
+  let from=startDateOf(task),to=endDateOf(task);
+  if(!validDate(from)||!validDate(to)||to<from)throw Error('事项开始或结束日期无效');
+  for(const todo of task.todos){
+    const schedule=todoSchedule(todo,'0001-01-01','9999-12-31');
+    if(schedule.startDate){
+      // A sole scheduled step defines its parent's dates. With multiple steps,
+      // retain the parent range and extend it only when a step needs more room.
+      if(task.todos.length===1){from=schedule.startDate;to=schedule.endDate;}
+      else{if(schedule.startDate<from)from=schedule.startDate;if(schedule.endDate>to)to=schedule.endDate;}
+    }
+  }
+  if(from===startDateOf(task)&&to===endDateOf(task))return false;
+  Object.assign(task,{date:from,startDate:from,endDate:to});return true;
+}
 export function scheduleTodo(task,id,date){
   const todo=task?.todos.find(item=>item.id===id);if(!todo)return false;
   if(!validDate(date))throw Error('请拖到有效的日历日期');
   const duration=todo.startDate?dayDistance(todo.startDate,todo.endDate||todo.startDate):0;
   const endDate=shiftedDate(date,duration);
-  if(date<startDateOf(task)||endDate>endDateOf(task))throw Error('小步骤需排在所属事项日期内，事项日期保持不变');
-  if(todo.startDate===date&&(todo.endDate||date)===endDate)return false;
-  Object.assign(todo,{startDate:date,endDate,start:todo.start||'',end:todo.end||''});
+  const next={...todo,startDate:date,endDate,start:todo.start||'',end:todo.end||''};
+  const proposal={...task,todos:task.todos.map(item=>item===todo?next:item)},changed=expandTaskToTodos(proposal);
+  if(todo.startDate===date&&(todo.endDate||date)===endDate&&!changed)return false;
+  Object.assign(todo,next);
+  if(changed)Object.assign(task,{date:proposal.date,startDate:proposal.startDate,endDate:proposal.endDate});
   return true;
 }
 export function toggleTask(task){
@@ -126,6 +151,6 @@ export function validateTasks(value){
     if(!Array.isArray(t.todos)||t.todos.length>500)throw Error('待办列表无效');
     const todoIds=new Set();
     const todos=t.todos.map(x=>{if(!x||typeof x.id!=='string'||!x.id||todoIds.has(x.id)||typeof x.text!=='string'||x.text.length>2000)throw Error('待办内容无效');const images=validateTodoImages(x.images);if(!x.text.trim()&&!images.length)throw Error('待办内容无效');todoIds.add(x.id);return{id:x.id,text:x.text,done:!!x.done,...(images.length?{images}:{}),...todoSchedule(x,startDate,endDate)};});
-    return {id:t.id,title:t.title,...(notes?{notes}:{}),date:startDate,startDate,endDate,start,end,color:['green','blue','orange','purple'].includes(t.color)?t.color:'green',order:Number.isFinite(t.order)?t.order:i,done:!!t.done,todos,...(Array.isArray(t.beforeDone)?{beforeDone:t.beforeDone.filter(x=>x&&typeof x.id==='string').map(x=>({id:x.id,done:!!x.done}))}:{})};
+    return {id:t.id,title:t.title,...(notes?{notes}:{}),date:startDate,startDate,endDate,start,end,color:['green','blue','orange','purple'].includes(t.color)?t.color:'green',order:Number.isFinite(t.order)?t.order:i,...(Number.isFinite(t.stackOrder)?{stackOrder:t.stackOrder}:{}),done:!!t.done,todos,...(Array.isArray(t.beforeDone)?{beforeDone:t.beforeDone.filter(x=>x&&typeof x.id==='string').map(x=>({id:x.id,done:!!x.done}))}:{})};
   }));
 }

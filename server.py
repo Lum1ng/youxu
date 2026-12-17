@@ -126,13 +126,19 @@ def validate_tasks(tasks):
             safe_todos.append({'id': tid, 'text': text, 'done': bool(todo.get('done')), **({'images': images} if images else {}), **schedule})
         order = task.get('order', index)
         item = {'id': ident, 'title': title, 'date': date, 'startDate': date, 'endDate': end_date, 'start': start, 'end': end, 'color': task.get('color') if task.get('color') in ['green', 'blue', 'orange', 'purple'] else 'green', 'order': order if isinstance(order, (int, float)) and not isinstance(order, bool) and math.isfinite(order) else index, 'done': bool(task.get('done')), 'todos': safe_todos}
+        stack_order = task.get('stackOrder')
+        if isinstance(stack_order, (int, float)) and not isinstance(stack_order, bool) and math.isfinite(stack_order):
+            item['stackOrder'] = stack_order
         if notes:
             item['notes'] = notes
         if isinstance(task.get('beforeDone'), list):
             item['beforeDone'] = [{'id': t['id'], 'done': bool(t.get('done'))} for t in task['beforeDone'] if isinstance(t, dict) and isinstance(t.get('id'), str)]
         result.append(item)
+    # Rank is independent of completion, so undo restores the manual order.
+    for index, task in enumerate(sorted(result, key=lambda t: (t.get('stackOrder', math.inf), t['date'], t['order'], t['id']))):
+        task['stackOrder'] = index
     for date in {t['date'] for t in result}:
-        for index, task in enumerate(sorted((t for t in result if t['date'] == date), key=lambda t: t['order'])):
+        for index, task in enumerate(sorted((t for t in result if t['date'] == date), key=lambda t: t['stackOrder'])):
             task['order'] = index
     return result
 
@@ -286,7 +292,7 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         try:
             if route == '/api/health':
-                return self._json({'app': APP_ID, 'version': 5, 'pid': os.getpid()})
+                return self._json({'app': APP_ID, 'version': 6, 'pid': os.getpid()})
             if route == '/api/session':
                 return self._json({'user': {'id': 'local-file-owner', 'name': '仅保存在本机'}})
             if route == '/api/plan':
@@ -315,7 +321,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _mutate(self, restore):
         if not self._write_ok():
             return self._json({'error': '仅允许从本机工具页面保存'}, 403)
-        if self.headers.get('X-Youxu-Client') != '5':
+        if self.headers.get('X-Youxu-Client') != '6':
             return self._json({'error': '本地工具已更新，请刷新页面后继续保存。未保存的修改仍保留在此窗口。'}, 426)
         expected = '/api/restore' if restore else '/api/plan'
         if urlsplit(self.path).path != expected:

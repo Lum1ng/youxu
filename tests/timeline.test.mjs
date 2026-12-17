@@ -26,3 +26,27 @@ test('manual reorder changes timeline row order without changing step dates or i
  moveTodo(t.todos,'thu','tue');const layout=todoTimeline(t,t.startDate,t.endDate);
  assert.deepEqual(layout.scheduled.map(x=>x.todo.id),['thu','tue']);assert.equal(layout.scheduled[0].column,3);assert.deepEqual(t.todos[0],before);
 });
+test('steps on separate dates share rows while each date retains the manual order',()=>{
+ const t=task();t.todos=[
+  {id:'a',startDate:'2026-12-15'},{id:'b',startDate:'2026-12-15'},
+  {id:'c',startDate:'2026-12-16'},{id:'d',startDate:'2026-12-17'},
+  {id:'e',startDate:'2026-12-16'},{id:'f',startDate:'2026-12-17'}
+ ];
+ const before=structuredClone(t),layout=todoTimeline(t,t.startDate,t.endDate);
+ assert.equal(layout.rows,2);assert.deepEqual(layout.scheduled.map(s=>[s.todo.id,s.column,s.row,s.index+1]),[
+  ['a',1,1,1],['b',1,2,2],['c',2,1,3],['d',3,1,4],['e',2,2,5],['f',3,2,6]
+ ]);assert.deepEqual(t,before);
+ moveTodo(t.todos,'f','d');const reordered=todoTimeline(t,t.startDate,t.endDate);
+ assert.equal(reordered.rows,2);assert.deepEqual(reordered.scheduled.filter(s=>s.column===3).map(s=>[s.todo.id,s.row,s.index+1]),[['f',1,4],['d',2,5]]);
+});
+test('packed legacy ranges never overlap and preserve priority on shared dates',()=>{
+ const t=task();t.todos=[{id:'a',startDate:'2026-12-15',endDate:'2026-12-16'},
+  {id:'b',startDate:'2026-12-17'},{id:'c',startDate:'2026-12-16',endDate:'2026-12-18'},
+  {id:'d',startDate:'2026-12-15'},{id:'e',startDate:'2026-12-18'}];
+ const layout=todoTimeline(t,t.startDate,t.endDate);
+ assert.equal(layout.rows,3);
+ for(let i=0;i<layout.scheduled.length;i++)for(let j=i+1;j<layout.scheduled.length;j++){
+  const a=layout.scheduled[i],b=layout.scheduled[j];
+  if(a.column<b.column+b.span&&b.column<a.column+a.span)assert(a.row<b.row);
+ }
+});

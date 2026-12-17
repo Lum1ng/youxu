@@ -34,3 +34,14 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(module.validate_tasks([task])[0]['todos'][0]['end'],'08:00')
         old=module.validate_tasks([item()])[0]
         self.assertNotIn('notes',old);self.assertNotIn('startDate',old['todos'][0])
+
+class ExpandedRangeTests(unittest.TestCase):
+    def test_extended_parent_and_rescheduled_step_are_saved_together_in_primary_and_latest_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store=module.PlanStore(folder);store.read()
+            task=item();task.update(date='2026-12-14',startDate='2026-12-14',endDate='2026-12-16',start='',end='')
+            task['todos'][0].update(startDate='2026-12-16',endDate='2026-12-16',start='',end='',images=[image()])
+            first=store.save(0,[task]);task['endDate']='2026-12-17';task['todos'][0].update(startDate='2026-12-17',endDate='2026-12-17')
+            saved=store.save(first['revision'],[task]);loaded=module.PlanStore(folder).read()
+            self.assertEqual(loaded,saved);self.assertEqual(loaded['tasks'][0]['startDate'],'2026-12-14');self.assertEqual(loaded['tasks'][0]['endDate'],'2026-12-17');self.assertEqual(loaded['tasks'][0]['todos'][0]['startDate'],'2026-12-17')
+            self.assertEqual(store.path.read_bytes(),store.backup_path.read_bytes());self.assertEqual(loaded['tasks'][0]['todos'][0]['images'],[image()]);self.assertEqual(len(list(store.directory.rglob('*.json'))),2)
