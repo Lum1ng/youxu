@@ -142,12 +142,32 @@ def validate_tasks(tasks):
             task['order'] = index
     return result
 
+UNCHANGED = object()
+
+def validate_daily_notes(notes):
+    if not isinstance(notes, dict) or len(notes) > 20000:
+        raise StoreError('每日小感想格式无效')
+    result = {}
+    for date, text in notes.items():
+        try:
+            if not isinstance(date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date):
+                raise ValueError()
+            dt.date.fromisoformat(date)
+        except ValueError:
+            raise StoreError('小感想日期无效')
+        if not isinstance(text, str) or len(text) > 20000:
+            raise StoreError('每天的小感想最多 20000 字')
+        if text.strip():
+            result[date] = text
+    return result
+
 def decode_document(raw):
     try:
         value = json.loads(raw)
         if value.get('version') != 1 or type(value.get('revision')) is not int or value['revision'] < 0 or not isinstance(value.get('updatedAt'), str):
             raise ValueError()
         value['tasks'] = validate_tasks(value.get('tasks'))
+        value['dailyNotes'] = validate_daily_notes(value.get('dailyNotes', {}))
         return value
     except (ValueError, TypeError, AttributeError, StoreError):
         raise StoreError('数据文件无法读取。请通过「自动备份」恢复最新备份，原文件已保留。')
@@ -188,7 +208,7 @@ class PlanStore:
         if not self.path.exists():
             if self.backup_path.exists():
                 raise StoreError('找不到主数据文件，已保留最新备份。请点「自动备份」恢复。')
-            initial = {'version': 1, 'revision': 0, 'updatedAt': now(), 'tasks': []}
+            initial = {'version': 1, 'revision': 0, 'updatedAt': now(), 'tasks': [], 'dailyNotes': {}}
             self._atomic_write(self.backup_path, initial)
             self._atomic_write(self.path, initial)
         document = decode_document(self.path.read_bytes())
@@ -204,13 +224,14 @@ class PlanStore:
         with self.lock:
             return copy.deepcopy(self._load())
 
-    def save(self, base_revision, tasks):
+    def save(self, base_revision, tasks, daily_notes=UNCHANGED):
         safe = validate_tasks(tasks)
+        safe_notes = validate_daily_notes(daily_notes) if daily_notes is not UNCHANGED else UNCHANGED
         with self.lock:
             current = self._load()
             if type(base_revision) is not int or base_revision != current['revision']:
                 raise Conflict(current)
-            document = {'version': 1, 'revision': current['revision'] + 1, 'updatedAt': now(), 'tasks': safe}
+            document = {'version': 1, 'revision': current['revision'] + 1, 'updatedAt': now(), 'tasks': safe, 'dailyNotes': current['dailyNotes'] if safe_notes is UNCHANGED else safe_notes}
             # Save the recovery copy first; report success only once both files are durable.
             self._atomic_write(self.backup_path, document)
             self._atomic_write(self.path, document)
@@ -222,7 +243,7 @@ class PlanStore:
             if self.backup_path.exists():
                 try:
                     value = decode_document(self.backup_path.read_bytes())
-                    backup = {'revision': value['revision'], 'updatedAt': value['updatedAt'], 'taskCount': len(value['tasks']), 'bytes': self.backup_path.stat().st_size, 'digest': hashlib.sha256(self.backup_path.read_bytes()).hexdigest()}
+                    backup = {'revision': value['revision'], 'updatedAt': value['updatedAt'], 'taskCount': len(value['tasks']), 'noteCount': len(value['dailyNotes']), 'bytes': self.backup_path.stat().st_size, 'digest': hashlib.sha256(self.backup_path.read_bytes()).hexdigest()}
                 except StoreError:
                     pass
             return {'dataPath': str(self.path), 'backupPath': str(self.backup_path), 'backup': backup}
@@ -244,7 +265,7 @@ class PlanStore:
             if current is None and base_revision is not None:
                 raise StoreError('主文件状态已变化，请重新打开备份信息再恢复')
             revision = max(current['revision'] if current else 0, backup['revision']) + 1
-            document = {'version': 1, 'revision': revision, 'updatedAt': now(), 'tasks': backup['tasks']}
+            document = {'version': 1, 'revision': revision, 'updatedAt': now(), 'tasks': backup['tasks'], 'dailyNotes': backup['dailyNotes']}
             self._atomic_write(self.backup_path, document)
             self._atomic_write(self.path, document)
             return document
@@ -292,7 +313,7 @@ class Handler(SimpleHTTPRequestHandler):
         route = urlsplit(self.path).path
         try:
             if route == '/api/health':
-                return self._json({'app': APP_ID, 'version': 6, 'pid': os.getpid()})
+                return self._json({'app': APP_ID, 'version': 7, 'pid': os.getpid()})
             if route == '/api/session':
                 return self._json({'user': {'id': 'local-file-owner', 'name': '仅保存在本机'}})
             if route == '/api/plan':
@@ -321,14 +342,14 @@ class Handler(SimpleHTTPRequestHandler):
     def _mutate(self, restore):
         if not self._write_ok():
             return self._json({'error': '仅允许从本机工具页面保存'}, 403)
-        if self.headers.get('X-Youxu-Client') != '6':
+        if self.headers.get('X-Youxu-Client') != '7':
             return self._json({'error': '本地工具已更新，请刷新页面后继续保存。未保存的修改仍保留在此窗口。'}, 426)
         expected = '/api/restore' if restore else '/api/plan'
         if urlsplit(self.path).path != expected:
             return self._json({'error': '接口不存在'}, 404)
         try:
             body = self._body()
-            result = self.store.restore(body.get('baseRevision'), body.get('backupDigest')) if restore else self.store.save(body.get('baseRevision'), body.get('tasks'))
+            result = self.store.restore(body.get('baseRevision'), body.get('backupDigest')) if restore else self.store.save(body.get('baseRevision'), body.get('tasks'), body.get('dailyNotes', UNCHANGED))
             return self._json({'revision': result['revision'], 'updatedAt': result['updatedAt']})
         except Conflict as error:
             return self._json({'error': str(error), 'current': error.current}, 409)

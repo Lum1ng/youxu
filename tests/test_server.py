@@ -56,6 +56,33 @@ class StoreTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = module.PlanStore(self.temp.name)
+    def test_notes_roundtrip_with_tasks_backup_restart_and_restore(self):
+        self.store.read()
+        notes={'2026-12-18':'  一点小发现 👑\n第二行\n','2026-12-19':'另一日'}
+        saved=self.store.save(0,[item()],notes)
+        self.assertEqual(module.PlanStore(self.temp.name).read()['dailyNotes'],notes)
+        self.assertEqual(self.store.path.read_bytes(),self.store.backup_path.read_bytes())
+        self.assertEqual(self.store.backup_info()['backup']['noteCount'],2)
+        digest=self.store.backup_info()['backup']['digest'];self.store.path.write_text('{corrupt')
+        restored=self.store.restore(None,digest)
+        self.assertEqual(restored['dailyNotes'],notes);self.assertEqual(restored['tasks'],saved['tasks'])
+        self.assertEqual(len(list(Path(self.temp.name).rglob('*.json'))),2)
+    def test_legacy_plan_and_task_only_saves_preserve_notes(self):
+        self.store.read();self.store.save(0,[],{'2026-12-18':'保留的小感想'})
+        self.assertEqual(self.store.save(1,[item()])['dailyNotes'],{'2026-12-18':'保留的小感想'})
+        legacy={'version':1,'revision':0,'updatedAt':module.now(),'tasks':[item()]}
+        self.assertEqual(module.decode_document(json.dumps(legacy).encode())['dailyNotes'],{})
+    def test_invalid_notes_do_not_change_primary_or_backup(self):
+        self.store.read();before=self.store.path.read_bytes()
+        for notes in [None,[],{'2026-02-30':'x'},{'0000-01-01':'x'},{'2026-12-18':42},{'2026-12-18':'x'*20001}]:
+            with self.assertRaises(module.StoreError):self.store.save(0,[],notes)
+            self.assertEqual(self.store.path.read_bytes(),before);self.assertEqual(self.store.backup_path.read_bytes(),before)
+    def test_clearing_one_note_keeps_other_days_and_conflicts_include_notes(self):
+        self.store.read();self.store.save(0,[],{'2026-12-18':'第一日','2026-12-19':'第二日'})
+        saved=self.store.save(1,[],{'2026-12-18':' \n','2026-12-19':'第二日'})
+        self.assertEqual(saved['dailyNotes'],{'2026-12-19':'第二日'})
+        with self.assertRaises(module.Conflict) as error:self.store.save(1,[],{})
+        self.assertEqual(error.exception.current['dailyNotes'],saved['dailyNotes'])
     def test_cross_date_priority_survives_save_restart_and_single_backup(self):
         self.store.read()
         wide={**item('跨天事项'),'id':'wide','date':'2026-12-14','startDate':'2026-12-14','endDate':'2026-12-18','stackOrder':1}
@@ -179,7 +206,7 @@ class HTTPTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown(); cls.server.server_close(); cls.thread.join(); cls.temp.cleanup()
-    def request(self, path, method='GET', value=None, origin=None, host=None, client='6'):
+    def request(self, path, method='GET', value=None, origin=None, host=None, client='7'):
         headers = {'Content-Type': 'application/json', 'X-Youxu-Client': client}
         if method != 'GET': headers['Origin'] = origin or self.origin
         if host: headers['Host'] = host
@@ -200,12 +227,19 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('/api/plan', 'PUT', {'baseRevision': saved['revision'], 'tasks': []}, 'https://other.example')[0], 403)
         self.assertEqual(self.request('/api/plan', host='attacker.example')[0], 403)
         self.assertEqual(self.request('/')[0], 200)
+    def test_notes_api_export_and_old_client_protection(self):
+        initial=self.request('/api/plan')[1];notes={'2026-12-18':'HTTP 自动保存感想'}
+        status,saved=self.request('/api/plan','PUT',{'baseRevision':initial['revision'],'tasks':[item()],'dailyNotes':notes})
+        self.assertEqual(status,200);self.assertEqual(self.request('/api/plan')[1]['dailyNotes'],notes)
+        self.assertEqual(self.request('/api/backup-download')[1]['dailyNotes'],notes)
+        self.assertEqual(self.request('/api/plan','PUT',{'baseRevision':saved['revision'],'tasks':[]},client='6')[0],426)
+        self.assertEqual(self.request('/api/plan')[1]['dailyNotes'],notes)
     def test_old_text_only_client_cannot_strip_saved_images(self):
         initial=self.request('/api/plan')[1]
         task=item();task['notes']='必须保留的备注';task['todos'][0].update(images=[image()],startDate=task['date'],start='10:00',end='11:00')
         status,saved=self.request('/api/plan','PUT',{'baseRevision':initial['revision'],'tasks':[task]})
         self.assertEqual(status,200)
-        for old_client in ['3','4','5']:
+        for old_client in ['3','4','5','6']:
             self.assertEqual(self.request('/api/plan','PUT',{'baseRevision':saved['revision'],'tasks':[item()]},client=old_client)[0],426)
         self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['notes'],'必须保留的备注')
         self.assertEqual(self.request('/api/plan')[1]['tasks'][0]['todos'][0]['startDate'],task['date'])

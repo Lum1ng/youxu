@@ -1,7 +1,7 @@
 import {moveTodo} from './model.js';
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const attrs=(todo,scope,owner)=>`data-sort-scope="${scope}" data-sort-owner="${esc(owner)}" data-todo-ref="${esc(todo.id)}"`;
-export const todoHandle=(todo,scope,owner='')=>`<button type="button" class="todo-grip" data-todo-drag="${esc(todo.id)}" ${attrs(todo,scope,owner)} aria-label="拖动待办：${esc(todo.text||'未填写待办')}" title="${scope==='card'?'拖到日期标题或时间轴空白处排期；拖到其他待办上调整顺序':'拖动调整待办顺序'}">⠿</button>`;
+export const todoHandle=(todo,scope,owner='')=>`<button type="button" class="todo-grip" data-todo-drag="${esc(todo.id)}" ${attrs(todo,scope,owner)} aria-label="拖动待办：${esc(todo.text||'未填写待办')}" title="${scope==='card'?'拖到目标日期的待办前后，可同时调整日期与顺序；同日拖动仅排序':'拖动调整待办顺序'}">⠿</button>`;
 export const todoControls=(todo,index,count,scope,owner='')=>`<div class="todo-row-actions"><button type="button" data-sort-todo="up" ${attrs(todo,scope,owner)} aria-label="上移待办：${esc(todo.text||'未填写待办')}" ${index===0?'disabled':''}>上移</button><button type="button" data-sort-todo="down" ${attrs(todo,scope,owner)} aria-label="下移待办：${esc(todo.text||'未填写待办')}" ${index===count-1?'disabled':''}>下移</button></div>`;
 
 export function installTodoSorting({getList,readEditor,canEdit,onReorder,getScheduleTarget,onSchedulePreview,onSchedule}){
@@ -31,7 +31,16 @@ export function installTodoSorting({getList,readEditor,canEdit,onReorder,getSche
   function targetAt(x,y){
     const row=document.elementFromPoint(x,y)?.closest(rowSelector);
     if(row&&row!==drag?.row&&row.closest('#todoEditor,.todo-list')===drag?.container){
-      const rect=row.getBoundingClientRect();return {kind:'order',row,id:idOf(row),after:y>rect.top+rect.height/2};
+      if(drag.scope==='editor'){
+        const source=drag.list.find(item=>item.id===drag.id),destination=drag.list.find(item=>item.id===idOf(row));
+        if((source?.startDate||'')!==(destination?.startDate||''))return null;
+      }
+      const rect=row.getBoundingClientRect(),order={kind:'order',row,id:idOf(row),after:y>rect.top+rect.height/2};
+      if(drag.scope==='card'){
+        const schedule=getScheduleTarget?.(drag,x,y),todo=drag.list.find(item=>item.id===drag.id);
+        if(schedule&&schedule.date!==todo?.startDate)return {...schedule,row,targetTodoId:order.id,after:order.after};
+      }
+      return order;
     }
     if(row||drag?.scope!=='card')return null;
     return getScheduleTarget?.(drag,x,y)||null;
@@ -44,19 +53,19 @@ export function installTodoSorting({getList,readEditor,canEdit,onReorder,getSche
     if(!drag.active)return;event.preventDefault();
     drag.ghost.style.left=`${event.clientX-12}px`;drag.ghost.style.top=`${event.clientY+12}px`;
     clearTargets();const target=targetAt(event.clientX,event.clientY);
-    if(target?.kind==='order')target.row.classList.add(target.after?'todo-drop-after':'todo-drop-before');
+    if(target?.row)target.row.classList.add(target.after?'todo-drop-after':'todo-drop-before');
     onSchedulePreview?.(drag,target?.kind==='schedule'?target:null);
     let badge=drag.ghost.querySelector('.todo-drag-date');
     if(target?.kind==='schedule'){
       if(!badge){badge=document.createElement('span');badge.className='todo-drag-date';drag.ghost.append(badge);}
-      badge.textContent=target.valid?`安排到 ${target.date}${target.expanded?(target.follows?' · 事项日期跟随':' · 自动扩展事项'):''}`:target.message;badge.classList.toggle('invalid',!target.valid);
+      badge.textContent=target.valid?`安排到 ${target.date}${target.targetTodoId?(target.after?' · 放在此待办后':' · 放在此待办前'):''}${target.expanded?(target.follows?' · 事项日期跟随':' · 自动扩展事项'):''}`:target.message;badge.classList.toggle('invalid',!target.valid);
     }else badge?.remove();
     const dialog=drag.handle.closest('dialog');
     if(dialog){const rect=dialog.getBoundingClientRect();if(event.clientY>rect.bottom-60)dialog.scrollTop+=16;else if(event.clientY<rect.top+55)dialog.scrollTop-=16;}
     else if(event.clientY>innerHeight-55)window.scrollBy(0,16);else if(event.clientY<55)window.scrollBy(0,-16);
     if(drag.scope==='card'){
       const scroller=document.querySelector('#boardScroll'),rect=scroller?.getBoundingClientRect();
-      if(rect&&event.clientY>rect.top&&event.clientY<rect.bottom){if(event.clientX>rect.right-45)scroller.scrollLeft+=18;else if(event.clientX<rect.left+45)scroller.scrollLeft-=18;}
+      if(!target?.row&&rect&&event.clientY>rect.top&&event.clientY<rect.bottom){if(event.clientX>rect.right-45&&event.clientX>drag.x+6)scroller.scrollLeft+=18;else if(event.clientX<rect.left+45&&event.clientX<drag.x-6)scroller.scrollLeft-=18;}
     }
   },{passive:false});
   function finish(target){

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 PORT = 18765
-VERSION = 6
+VERSION = 7
 URL = 'http://127.0.0.1:' + str(PORT)
 ROOT = Path(__file__).resolve().parent
 DATA = Path.home() / 'Documents' / '有序时间管理数据'

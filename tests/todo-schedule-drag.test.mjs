@@ -24,3 +24,22 @@ test('missing steps and unchanged dates do not trigger a save or change other re
  const t=task(),before=structuredClone(t);assert.equal(scheduleTodo(t,'missing','2026-12-17'),false);assert.equal(scheduleTodo(t,'timed','2026-12-16'),false);assert.deepEqual(t,before);
  for(const date of [t.startDate,t.endDate]){const plain=task();assert(scheduleTodo(plain,'plain',date));assert.equal(plain.todos[0].endDate,date);}
 });
+test('dropping across dates before a sibling updates date and inserts first without changing other content',()=>{
+ const t=task(),before=structuredClone(t),original=t.todos[1];
+ assert(scheduleTodo(t,'timed','2026-12-17','plain',false));
+ assert.deepEqual(t.todos.map(s=>s.id),['timed','plain']);assert.equal(t.todos[0].startDate,'2026-12-17');assert.equal(t.todos[0].endDate,'2026-12-18');
+ assert.equal(t.todos[0],original);assert.equal(t.todos[0].start,'14:00');assert.equal(t.todos[0].done,false);
+ assert.deepEqual(t.todos[1],before.todos[0]);assert.equal(t.startDate,before.startDate);assert.equal(t.endDate,before.endDate);
+ assert.deepEqual(validateTasks(JSON.parse(JSON.stringify([t])))[0].todos,t.todos);
+});
+test('an unscheduled step can be placed after a dated sibling and repeated drops are no-ops',()=>{
+ const t=task();assert(scheduleTodo(t,'plain','2026-12-18','timed',true));
+ assert.deepEqual(t.todos.map(s=>s.id),['timed','plain']);assert.equal(t.todos[1].startDate,'2026-12-18');assert.equal(t.todos[1].endDate,'2026-12-18');
+ assert(t.todos[1].done);assert.deepEqual(t.todos[1].images,[image]);assert.equal(scheduleTodo(t,'plain','2026-12-18','timed',true),false);
+ assert(scheduleTodo(t,'plain','2026-12-18','timed',false));assert.deepEqual(t.todos.map(s=>s.id),['plain','timed']);
+});
+test('invalid placement targets and dates leave both order and schedules unchanged',()=>{
+ const t=task(),before=structuredClone(t);
+ assert.equal(scheduleTodo(t,'plain','2026-12-17','missing'),false);assert.equal(scheduleTodo(t,'plain','2026-12-17','plain'),false);
+ assert.throws(()=>scheduleTodo(t,'plain','2026-02-30','timed',true));assert.deepEqual(t,before);
+});

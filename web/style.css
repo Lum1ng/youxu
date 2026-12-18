@@ -42,3 +42,30 @@
 
 /* Keep task checkbox, priority, title and drag handle on a single compact header. */
 .week-event>.task-title-row{display:grid;grid-template-columns:15px 19px minmax(0,1fr) 20px;gap:7px;align-items:start}.week-event>.task-title-row>.check{grid-column:1;margin-top:5px}.week-event>.task-title-row>.priority{grid-column:2;margin-top:2px}.week-event>.task-title-row>.task-title{grid-column:3}.week-event>.task-title-row>.grip{grid-column:4;margin-top:3px}.week-event>.task-notes{margin-left:48px}.task-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin:4px 0 0 48px;font-size:11px;color:#859284}.task-meta:empty{display:none}.task-clock{font-variant-numeric:tabular-nums}
+
+/* Keep step actions together; attached thumbnails stay below the date field. */
+.todo-edit-toolbar{grid-column:3;grid-row:2;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 16px;min-width:0}
+.todo-edit-toolbar>.todo-row-actions{flex-shrink:0}
+.todo-edit-toolbar>.todo-row-actions button{font-size:12px;padding:0 4px}
+.todo-edit-toolbar>.todo-image-add{margin-left:auto;padding:0;line-height:1.6}
+
+/* A lightweight daily memo shares the local plan's autosave and backup. */
+.daily-notes-page{background:#fff;border:1px solid var(--line);border-radius:14px;padding:28px;max-width:1060px;margin:0 auto}
+.daily-notes-header{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:24px}
+.daily-notes-header h2{margin:0 0 7px;font-size:23px;color:var(--ink)}
+.daily-notes-header p{margin:0;font-size:13px;color:var(--muted)}
+.daily-notes-date{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.daily-notes-date input{font:inherit;color:var(--ink);background:#f8faf7;border:1px solid #dce4dc;border-radius:7px;padding:8px 10px;min-width:0;max-width:170px}
+#dailyNoteText{display:block;resize:vertical;width:100%;min-height:330px;padding:20px;font:inherit;font-size:16px;line-height:1.9;color:#354c3b;border:1px solid #e4eae0;border-radius:10px;background:#fcfdf9;box-sizing:border-box}
+#dailyNoteText::placeholder{color:#a2aca0;font-size:14px}
+#dailyNoteText:focus{border-color:#82a287;outline:2px solid #e1ecdf;outline-offset:1px}
+.daily-notes-footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;font-size:11px;color:#87937f}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:600px){.sidebar-section{display:flex;grid-column:1/-1;gap:8px;border:0;margin:12px 0 0;padding:0}.sidebar-section>.eyebrow{display:none}.sidebar-section>.nav-item{margin:0;padding:9px 10px;font-size:12px}.sidebar-section .nav-dot{margin-left:auto}.daily-notes-page{padding:18px}.daily-notes-header{gap:14px;margin-bottom:18px}#dailyNoteText{min-height:300px;padding:14px;font-size:15px}.daily-notes-date{gap:5px}.daily-notes-date input{max-width:150px}}
+
+/* A small warm dot marks written daily notes without replacing workload colors. */
+.mini-calendar button{position:relative}
+.mini-note-dot{position:absolute;top:1px;right:1px;width:4px;height:4px;background:#bd7165;border:1.2px solid #fff;border-radius:50%;pointer-events:none;box-sizing:content-box}
+.mini-note-legend{display:flex;align-items:center;justify-content:center;gap:5px;margin-top:7px;font-size:10px;color:#8c968a}
+.mini-note-legend i{display:block;width:5px;height:5px;border-radius:50%;background:#bd7165}
+@media(max-width:600px){.mini-note-legend{display:none}}

@@ -1,10 +1,11 @@
+import {validateDailyNotes} from './daily-notes-model.js';
 // Pending copies live in IndexedDB so compressed screenshots do not exhaust
 // localStorage's small string quota. Each browser tab keeps its own record.
 export function createPlanCache({clientId,validate,storage=localStorage,indexed=indexedDB}){
   let database,queue=Promise.resolve(),recovered=null;
   const prefix=id=>'youxu-file-cache-v1:'+id+':';
   const ownKey=id=>prefix(id)+clientId;
-  function parse(value){try{const data=typeof value==='string'?JSON.parse(value):value;if(!data||!Number.isSafeInteger(data.revision)||data.revision<0)return null;return {...data,tasks:validate(data.tasks)};}catch{return null;}}
+  function parse(value){try{const data=typeof value==='string'?JSON.parse(value):value;if(!data||!Number.isSafeInteger(data.revision)||data.revision<0)return null;return {...data,tasks:validate(data.tasks),...(data.dailyNotes!==undefined?{dailyNotes:validateDailyNotes(data.dailyNotes)}:{})};}catch{return null;}}
   function open(){
     if(!database)database=new Promise((resolve,reject)=>{
       const request=indexed.open('youxu-pending-plans',1);

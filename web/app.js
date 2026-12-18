@@ -1,4 +1,6 @@
-import {dateKey,parseDate,addDays,monday,daysFor,tasksOn,moveTask,reorderTask,taskPeers,toggleTask,toggleTodo,validateTasks,startDateOf,endDateOf,tasksStartingOn,overlaps,layoutWeek,dayDistance,shiftedDate,calendarEntries,scheduleTodo,setTodoExecutionDate,expandTaskToTodos,normalize,defaultTodoDate} from './model.js';
+import {dateKey,parseDate,addDays,monday,daysFor,tasksOn,moveTask,reorderTask,taskPeers,toggleTask,toggleTodo,validateTasks,startDateOf,endDateOf,tasksStartingOn,overlaps,layoutWeek,dayDistance,shiftedDate,calendarEntries,scheduleTodo,setTodoExecutionDate,expandTaskToTodos,normalize,defaultTodoDate,sortTodosByDate} from './model.js';
+import {installDailyNotes} from './daily-notes.js';
+import {validateDailyNotes} from './daily-notes-model.js';
 import {overviewDays} from './overview-model.js';
 import {todoTimeline} from './todo-timeline.js';
 import { PlanSync } from './sync.js';
@@ -6,7 +8,8 @@ import {createPlanCache} from './cache.js';
 import {installTodoImages,todoImagesHTML} from './todo-images.js';
 import {installCalendarTools} from './calendar-tools.js';
 import {installTodoSorting,todoHandle,todoControls} from './todo-sort.js';
-let todoSorting,todoImages,calendarTools,jumpTimer;
+let todoSorting,todoImages,calendarTools,dailyNotesUI,jumpTimer;
+let activePage='calendar',dailyNotes={};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID();
@@ -17,14 +20,14 @@ const today=new Date();today.setHours(12,0,0,0);
 let anchor=new Date(today), miniMonth=new Date(today.getFullYear(),today.getMonth(),1,12),view='week',tasks=[],editingId=null,draftTodos=[],toastTimer,drag=null,currentUser=null,connecting=false;
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3400);}
 function commit(message){
-  try{sync.change(tasks);render();if(message)toast(message);}
+  try{sync.change(tasks,dailyNotes);render();if(message)toast(message);}
   catch(error){toast(error.message);}
 }
 let clientId=uid();
 try{const previous=sessionStorage.getItem('youxu-file-client-id');if(previous)clientId=previous;else sessionStorage.setItem('youxu-file-client-id',clientId);}catch{}
 const planCache=createPlanCache({clientId,validate:validateTasks});
 async function request(method,body){
-  const response=await fetch('/api/plan',{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000),...(body?{headers:{'Content-Type':'application/json','X-Youxu-Client':'6'},body:JSON.stringify(body)}:{})});
+  const response=await fetch('/api/plan',{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000),...(body?{headers:{'Content-Type':'application/json','X-Youxu-Client':'7'},body:JSON.stringify(body)}:{})});
   let data;try{data=await response.json();}catch{throw Error('本机文件暂时无法访问，请稍后重试');}
   if(data.backupWarning)toast(data.backupWarning);
   if(!response.ok){const error=new Error(data.error||'本机文件连接失败');error.status=response.status;error.current=data.current;throw error;}
@@ -34,6 +37,7 @@ function showConnection(title,detail,signin=false,retry=false){$('#connectionPan
 function showStatus(state,detail){
   const texts={pending:'此窗口有待同步修改',saving:'正在保存到本机文件…',saved:'已保存到电脑 · 最新备份已更新',error:'保存未完成，正在等待重试',conflict:'请处理多窗口版本冲突',auth:'登录已失效，修改暂存此窗口',disconnected:'本机文件连接中断，稍后自动重试'};
   $('#saveStatus').textContent=texts[state]||state;
+  dailyNotesUI?.setStatus(state,sync.ready&&!sync.conflict);
   $('.save-indicator').style.background=state==='saved'?'#6d9070':'#c49a59';
   const pending=['pending','saving','error','disconnected'].includes(state);
   $('#syncBar').hidden=!pending;
@@ -41,14 +45,14 @@ function showStatus(state,detail){
   $('#retrySync').hidden=state==='saving';
   if(state==='auth'){document.body.classList.remove('cloud-ready');showConnection('需要重新登录','待同步修改已留在此窗口。请使用同一账号重新登录。',true);}
 }
-const sync=new PlanSync({request,canRefresh:()=>!$('#taskDialog').open&&!$('#backupDialog').open&&!drag&&!todoSorting?.isDragging(),cache:planCache,onPlan:plan=>{tasks=structuredClone(plan);$('#migrationHint').hidden=tasks.length>0;render();},onStatus:showStatus,onConflict:remote=>{
+const sync=new PlanSync({request,canRefresh:()=>!$('#taskDialog').open&&!$('#backupDialog').open&&!drag&&!todoSorting?.isDragging(),cache:planCache,onPlan:(plan,notes)=>{tasks=structuredClone(plan);dailyNotes=structuredClone(notes||{});$('#migrationHint').hidden=tasks.length>0||Object.keys(dailyNotes).length>0;render();},onStatus:showStatus,onConflict:remote=>{
   $('#conflictPanel').hidden=!remote;document.body.classList.toggle('has-conflict',!!remote);
-  if(remote){$('#conflictDetail').textContent=`此窗口有 ${tasks.length} 条事项，本机文件有 ${remote.tasks.length} 条。此窗口修改已保留，请先备份，再选择要继续使用的版本。`;}
+  if(remote){$('#conflictDetail').textContent=`此窗口有 ${tasks.length} 条事项、${Object.keys(dailyNotes).length} 篇小感想，本机文件有 ${remote.tasks.length} 条事项、${Object.keys(remote.dailyNotes||{}).length} 篇小感想。此窗口修改已保留，请先备份，再选择要继续使用的版本。`;}
 },onCacheError:()=>toast('浏览器暂存失败，请保持页面打开并导出备份，等待本机文件保存成功')});
 async function connect(){
   if(connecting)return;connecting=true;document.body.classList.add('cloud-loading');$('#retryConnection').hidden=true;
   try{
-    const health=await fetch('/api/health',{cache:'no-store'});if(!health.ok||(await health.json()).version<6)throw Error('请重新双击启动入口以更新本地服务');
+    const health=await fetch('/api/health',{cache:'no-store'});if(!health.ok||(await health.json()).version<7)throw Error('请重新双击启动入口以更新本地服务');
     const response=await fetch('/api/session',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(!response.ok)throw Error('本地服务暂不可用');const {user}=await response.json();
     if(!user){document.body.classList.remove('cloud-ready');currentUser=null;tasks=[];render();showConnection('打开工具后，电脑和手机使用同一份计划','使用同一个 ChatGPT 账号登录；事项会自动保存到你的本机文件空间。',true);$('#accountName').textContent='尚未登录';$('#saveStatus').textContent='打开工具后启用自动保存';return;}
@@ -62,11 +66,11 @@ async function connect(){
 function canEdit(){if(!sync.ready||sync.conflict){toast(sync.conflict?'请先选择要使用的计划版本':'请先启动本地工具并读取计划');return false;}return true;}
 function visibleTasks(){return calendarTools?calendarTools.filter(tasks):tasks;}
 function scopedTasks(){const dates=daysFor(view,anchor).filter(d=>view!=='month'||d.getMonth()===anchor.getMonth());return visibleTasks().filter(t=>overlaps(t,dateKey(dates[0]),dateKey(dates.at(-1))));}
-function render(){$('#migrationHint').hidden=tasks.length>0;renderMini();renderBoard();renderStats();calendarTools?.renderOverview();}
+function render(){$('#migrationHint').hidden=tasks.length>0||Object.keys(dailyNotes).length>0;renderMini();renderBoard();renderStats();calendarTools?.renderOverview();dailyNotesUI?.render();}
 function renderMini(){
   $('#miniTitle').textContent=`${miniMonth.getFullYear()} 年 ${miniMonth.getMonth()+1} 月`;
-  const range=new Set(daysFor(view,anchor).map(dateKey));
-  $('#miniCalendar').innerHTML=overviewDays(tasks,miniMonth).map(day=>{const hint=`${day.key} · ${day.pending} 项未完成 · ${day.label}`;return `<button class="load-${day.level} ${day.outside?'outside ':''}${range.has(day.key)?'in-range ':''}${day.key===dateKey(anchor)?'selected-day ':''}${day.key===dateKey(today)?'is-today':''}" data-mini="${day.key}" data-load="${day.level}" title="${hint}" aria-label="${hint}" ${day.key===dateKey(anchor)?'aria-pressed="true"':'aria-pressed="false"'}>${day.date.getDate()}</button>`;}).join('');
+  const selected=activePage==='notes'?dailyNotesUI.getDate():dateKey(anchor),range=new Set(activePage==='notes'?[selected]:daysFor(view,anchor).map(dateKey));
+  $('#miniCalendar').innerHTML=overviewDays(tasks,miniMonth).map(day=>{const hasNote=!!dailyNotes[day.key]?.trim(),hint=`${day.key} · ${day.pending} 项未完成 · ${day.label}${hasNote?' · 灵感爆发':''}`;return `<button class="load-${day.level} ${day.outside?'outside ':''}${range.has(day.key)?'in-range ':''}${day.key===selected?'selected-day ':''}${day.key===dateKey(today)?'is-today':''}" data-mini="${day.key}" data-load="${day.level}" title="${hint}" aria-label="${hint}" ${day.key===selected?'aria-pressed="true"':'aria-pressed="false"'}>${day.date.getDate()}${hasNote?'<span class="mini-note-dot" aria-hidden="true"></span>':''}</button>`;}).join('');
 }
 function renderStats(){const items=scopedTasks(),done=items.filter(t=>t.done).length,ratio=items.length?Math.round(done/items.length*100):0;
   $('#totalLabel').textContent={day:'当日事项',week:'本周事项',month:'本月事项'}[view]+(calendarTools?.isFiltered()?'（筛选）':'');
@@ -135,10 +139,16 @@ function navigate(direction){if(view==='month')anchor=new Date(anchor.getFullYea
 $('#headerDate').innerHTML=`<strong>${String(today.getMonth()+1).padStart(2,'0')} / ${String(today.getDate()).padStart(2,'0')}</strong><br>${today.getFullYear()} · ${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][today.getDay()]}`;
 $('#prev').onclick=()=>navigate(-1);$('#next').onclick=()=>navigate(1);
 $('#today').onclick=()=>{anchor=new Date(today);syncMonth();render();};
-$('#calendarNav').onclick=()=>{view='week';anchor=new Date(today);syncMonth();render();};
+function showPage(page){
+  activePage=page;$('#calendarPage').hidden=page!=='calendar';$('#dailyNotesPage').hidden=page!=='notes';
+  for(const [id,value] of [['calendarNav','calendar'],['dailyNotesNav','notes']]){const button=$('#'+id);button.classList.toggle('active',page===value);button.querySelector('.nav-dot').hidden=page!==value;if(page===value)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}
+  renderMini();dailyNotesUI.render();
+}
+$('#calendarNav').onclick=()=>{showPage('calendar');view='week';anchor=new Date(today);syncMonth();render();};
+$('#dailyNotesNav').onclick=()=>{showPage('notes');anchor=parseDate(dailyNotesUI.getDate());syncMonth();renderMini();};
 $('#miniPrev').onclick=()=>{miniMonth=new Date(miniMonth.getFullYear(),miniMonth.getMonth()-1,1,12);renderMini();};
 $('#miniNext').onclick=()=>{miniMonth=new Date(miniMonth.getFullYear(),miniMonth.getMonth()+1,1,12);renderMini();};
-$('#miniCalendar').onclick=e=>{const b=e.target.closest('[data-mini]');if(b){anchor=parseDate(b.dataset.mini);syncMonth();render();}};
+$('#miniCalendar').onclick=e=>{const b=e.target.closest('[data-mini]');if(b){if(activePage==='notes'){dailyNotesUI.selectDate(b.dataset.mini);return;}anchor=parseDate(b.dataset.mini);syncMonth();render();}};
 $$('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;render();$('#boardScroll').scrollLeft=0;});
 $('#newTask').onclick=()=>openTask(dateKey(anchor));
 $('#calendar').addEventListener('click',e=>{
@@ -173,12 +183,13 @@ function readTodoEditor(){$$('#todoEditor .todo-edit-row').forEach(row=>{
   const input=row.querySelector('[data-step-date]'),date=input.value;
   if(input.validity.valid&&date!==(todo.startDate||'')){setTodoExecutionDate(todo,date);defaultTodoDates.delete(todo.id);}
 });}
-function renderTodoEditor(){$('#todoEditor').innerHTML=draftTodos.map((x,i)=>`<div class="todo-edit-row" data-id="${escape(x.id)}">${todoHandle(x,'editor')}<input type="checkbox" aria-label="完成这条待办" ${x.done?'checked':''}><input type="text" maxlength="2000" aria-label="待办内容" placeholder="写下一个具体的小步骤" value="${escape(x.text)}"><button type="button" class="todo-remove" data-remove-todo="${escape(x.id)}" aria-label="移除这条待办">×</button>${todoControls(x,i,draftTodos.length,'editor')}<div class="todo-schedule"><label class="step-date-field"><span>执行日期（可选）</span><input type="date" data-step-date min="0001-01-01" max="9999-12-31" aria-label="小步骤执行日期" value="${escape(x.startDate||'')}"></label><button type="button" class="text-button clear-step-schedule" data-clear-schedule="${escape(x.id)}" aria-label="清除小步骤执行日期" ${x.startDate?'':'disabled'}>清除</button></div><div class="todo-image-editor">${todoImagesHTML(x,true)}</div></div>`).join('');}
+function renderTodoEditor(){sortTodosByDate(draftTodos);$('#todoEditor').innerHTML=draftTodos.map(x=>{const peers=draftTodos.filter(todo=>(todo.startDate||'')===(x.startDate||''));return `<div class="todo-edit-row" data-id="${escape(x.id)}">${todoHandle(x,'editor')}<input type="checkbox" aria-label="完成这条待办" ${x.done?'checked':''}><input type="text" maxlength="2000" aria-label="待办内容" placeholder="写下一个具体的小步骤" value="${escape(x.text)}"><button type="button" class="todo-remove" data-remove-todo="${escape(x.id)}" aria-label="移除这条待办">×</button><div class="todo-edit-toolbar">${todoControls(x,peers.indexOf(x),peers.length,'editor')}<button type="button" class="todo-image-add" data-add-image="${escape(x.id)}">＋ 添加图片<span>也可在输入框粘贴</span></button></div><div class="todo-schedule"><label class="step-date-field"><span>执行日期（可选）</span><input type="date" data-step-date min="0001-01-01" max="9999-12-31" aria-label="小步骤执行日期" value="${escape(x.startDate||'')}"></label><button type="button" class="text-button clear-step-schedule" data-clear-schedule="${escape(x.id)}" aria-label="清除小步骤执行日期" ${x.startDate?'':'disabled'}>清除</button></div>${x.images?.length?`<div class="todo-image-editor">${todoImagesHTML(x,true,false)}</div>`:''}</div>`;}).join('');}
 $('#todoEditor').addEventListener('change',e=>{
-  if(!e.target.matches('[data-step-date]'))return;
-  readTodoEditor();e.target.closest('.todo-edit-row').querySelector('[data-clear-schedule]').disabled=!e.target.value;
+  if(!e.target.matches('[data-step-date]')||!e.target.validity.valid)return;
+  const id=e.target.closest('.todo-edit-row').dataset.id;readTodoEditor();renderTodoEditor();
+  $$('#todoEditor .todo-edit-row').find(row=>row.dataset.id===id)?.querySelector('[data-step-date]').focus();
 });
-$('#addTodo').onclick=()=>{readTodoEditor();draftTodos.push(newDraftTodo());renderTodoEditor();$$('#todoEditor input[type=text]').at(-1).focus();};
+$('#addTodo').onclick=()=>{readTodoEditor();const todo=newDraftTodo();draftTodos.push(todo);renderTodoEditor();$$('#todoEditor .todo-edit-row').find(row=>row.dataset.id===todo.id)?.querySelector('input[type=text]').focus();};
 $('#todoEditor').onclick=e=>{const clear=e.target.closest('[data-clear-schedule]');if(clear){readTodoEditor();const todo=draftTodos.find(x=>x.id===clear.dataset.clearSchedule);setTodoExecutionDate(todo,'');defaultTodoDates.delete(todo.id);renderTodoEditor();return;}const b=e.target.closest('[data-remove-todo]');if(b){readTodoEditor();draftTodos=draftTodos.filter(x=>x.id!==b.dataset.removeTodo);defaultTodoDates.delete(b.dataset.removeTodo);renderTodoEditor();}};
 $('#todoEditor').addEventListener('keydown',e=>{
   // Let the IME confirm its text. Some browsers end composition before this
@@ -192,11 +203,11 @@ $('#taskForm').onsubmit=e=>{
   e.preventDefault();if(!canEdit())return;if(todoImages?.isBusy()){toast('图片正在处理，请稍候保存');return;}const title=$('#taskTitle').value.trim(),notes=$('#taskNotes').value.trim(),date=$('#taskStartDate').value,endDate=$('#taskEndDate').value,start=$('#taskStart').value,end=$('#taskEnd').value;
   if(!title){$('#formError').textContent='请填写事项标题';return;}
   if(endDate<date||(endDate===date&&start&&end&&end<=start)){$('#formError').textContent='结束日期和时间需要晚于开始日期和时间。';return;}
-  readTodoEditor();const todos=draftTodos.filter(t=>t.text.trim()||t.images?.length).map(t=>({...t,text:t.text.trim()})),color=$('input[name=color]:checked').value,candidate=structuredClone(tasks),old=candidate.find(t=>t.id===editingId);
+  readTodoEditor();sortTodosByDate(draftTodos);const todos=draftTodos.filter(t=>t.text.trim()||t.images?.length).map(t=>({...t,text:t.text.trim()})),color=$('input[name=color]:checked').value,candidate=structuredClone(tasks),old=candidate.find(t=>t.id===editingId);
   if(old){const dateChanged=startDateOf(old)!==date;Object.assign(old,{title,notes,date,startDate:date,endDate,start,end,color,todos,order:dateChanged?tasksStartingOn(tasks,date).length:old.order});if(old.done&&todos.some(t=>!t.done)){old.done=false;delete old.beforeDone;}}
   else candidate.push({id:uid(),title,notes,date,startDate:date,endDate,start,end,color,todos,done:false,order:tasksStartingOn(tasks,date).length});
   const savedTask=old||candidate.at(-1);
-  try{expandTaskToTodos(savedTask);const original=tasks.find(task=>task.id===editingId);if(startDateOf(savedTask)!==(original?startDateOf(original):date))savedTask.order=tasksStartingOn(tasks,startDateOf(savedTask)).filter(task=>task.id!==savedTask.id).length;if(new Blob([JSON.stringify(candidate)]).size>28*1024*1024)throw Error('计划和图片总量较大，请导出备份并精简后再保存');tasks=validateTasks(candidate);}catch(error){$('#formError').textContent=error.message;return;}
+  try{expandTaskToTodos(savedTask);const original=tasks.find(task=>task.id===editingId);if(startDateOf(savedTask)!==(original?startDateOf(original):date))savedTask.order=tasksStartingOn(tasks,startDateOf(savedTask)).filter(task=>task.id!==savedTask.id).length;if(new Blob([JSON.stringify({tasks:candidate,dailyNotes})]).size>28*1024*1024)throw Error('计划和图片总量较大，请导出备份并精简后再保存');tasks=validateTasks(candidate);}catch(error){$('#formError').textContent=error.message;return;}
   anchor=parseDate(startDateOf(savedTask));syncMonth();closeDialog();commit(old?'事项已更新':'事项已加入计划');
 };
 $('#taskStartDate').onchange=()=>{const value=$('#taskStartDate').value;if($('#taskEndDate').value===lastFormStart||$('#taskEndDate').value<value)$('#taskEndDate').value=value;$('#taskEndDate').min=value;lastFormStart=value;readTodoEditor();refreshDefaultTodoDates();renderTodoEditor();};
@@ -217,7 +228,15 @@ function stepScheduleTarget(ctx,x,y){
   const hitCard=point.hit.closest('.task-card');if(hitCard&&hitCard.dataset.id!==ctx.owner)return null;
   let valid=true,message='',expanded=false;
   try{const proposal=structuredClone(task);scheduleTodo(proposal,todo.id,point.date);expanded=startDateOf(proposal)!==startDateOf(task)||endDateOf(proposal)!==endDateOf(task);}catch(error){valid=false;message=error.message;}
-  return {kind:'schedule',date:point.date,valid,message,expanded,follows:task.todos.length===1,week:point.week,header:[...point.week.querySelectorAll('.day-header')].find(header=>header.dataset.date===point.date)};
+  // Include an insertion position even in the gap above a date's first row.
+  // A date header means first; the blank area below the last row means last.
+  const card=[...point.week.querySelectorAll('.task-card')].find(card=>card.dataset.id===ctx.owner);
+  const rows=[...(card?.querySelectorAll('.timeline-step')||[])].filter(row=>{
+    const item=task.todos.find(todo=>todo.id===row.dataset.todoId);
+    return item&&item.id!==ctx.id&&item.startDate<=point.date&&(item.endDate||item.startDate)>=point.date;
+  }).sort((a,b)=>a.getBoundingClientRect().top-b.getBoundingClientRect().top);
+  const before=rows.find(row=>{const rect=row.getBoundingClientRect();return y<rect.top+rect.height/2;}),row=before||rows.at(-1);
+  return {kind:'schedule',date:point.date,valid,message,expanded,follows:task.todos.length===1,...(row?{row,targetTodoId:row.dataset.todoId,after:!before}:{}),week:point.week,header:[...point.week.querySelectorAll('.day-header')].find(header=>header.dataset.date===point.date)};
 }
 function showStepScheduleTarget(ctx,target){
   document.querySelectorAll('.step-drop-date,.step-drop-invalid').forEach(el=>el.classList.remove('step-drop-date','step-drop-invalid'));
@@ -242,11 +261,12 @@ function finishDrag(target){if(!drag)return;const current=drag;drag=null;current
 document.addEventListener('pointerup',e=>{if(drag&&e.pointerId===drag.pointerId)finishDrag(drag.active?dropTarget(e.clientX,e.clientY):null);});
 document.addEventListener('pointercancel',()=>finishDrag(null));
 function exportBackup(){
-  const blob=new Blob([JSON.stringify({version:1,exportedAt:new Date().toISOString(),tasks},null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`有序备份-${dateKey(today)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('备份已导出');
+  const blob=new Blob([JSON.stringify({version:1,exportedAt:new Date().toISOString(),tasks,dailyNotes},null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`有序备份-${dateKey(today)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('备份已导出');
 }
 $('#exportData').onclick=exportBackup;
 $('#importData').onclick=()=>{if(canEdit())$('#importFile').click();};
-$('#importFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>32*1024*1024)throw Error('文件过大');const payload=JSON.parse((await file.text()).replace(/^\uFEFF/,''));if(payload.version!==1)throw Error('不支持的备份版本');const incoming=validateTasks(payload.tasks);if(!confirm(`导入 ${incoming.length} 条事项将替换本机的本机文件计划，并同步到其他窗口。建议先导出当前备份，继续吗？`))return;if(!canEdit())return;tasks=incoming;commit('备份已导入，正在同步');}catch(error){toast(`导入失败：${error.message}`);}finally{e.target.value='';}};
+$('#importFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>32*1024*1024)throw Error('文件过大');const payload=JSON.parse((await file.text()).replace(/^\uFEFF/,''));if(payload.version!==1)throw Error('不支持的备份版本');const incoming=validateTasks(payload.tasks),incomingNotes=payload.dailyNotes===undefined?dailyNotes:validateDailyNotes(payload.dailyNotes);if(!confirm(`导入 ${incoming.length} 条事项、${Object.keys(incomingNotes).length} 篇小感想将替换本机计划，并同步到其他窗口。${payload.dailyNotes===undefined?'旧备份未包含小感想，现有小感想会保留。':''}建议先导出当前备份，继续吗？`))return;if(!canEdit())return;tasks=incoming;dailyNotes=incomingNotes;commit('备份已导入，正在同步');}catch(error){toast(`导入失败：${error.message}`);}finally{e.target.value='';}};
+dailyNotesUI=installDailyNotes({getNotes:()=>dailyNotes,canEdit,onChange:notes=>{dailyNotes=notes;sync.change(tasks,dailyNotes);renderMini();},onDateChange:date=>{anchor=parseDate(date);syncMonth();renderMini();}});
 calendarTools=installCalendarTools({getTasks:()=>tasks,getAnchor:()=>anchor,getExpandedCount:()=>expandedTodos.size,onCollapse:()=>{expandedTodos.clear();renderBoard();},onChange:()=>render(),onJump:jumpToTask,onJumpDate:date=>{anchor=parseDate(date);view='day';syncMonth();render();$('#periodTitle').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});$('#boardScroll').scrollLeft=0;}});
 render();
 $('#retryConnection').onclick=connect;
@@ -278,7 +298,7 @@ todoSorting=installTodoSorting({
     if(!canEdit())return;
     if(!target.valid){toast(target.message);return;}
     const task=tasks.find(task=>task.id===ctx.owner);
-    try{const previousStart=startDateOf(task),previousEnd=endDateOf(task);if(scheduleTodo(task,ctx.id,target.date)){if(startDateOf(task)!==previousStart)task.order=tasksStartingOn(tasks,startDateOf(task)).filter(item=>item.id!==task.id).length;normalize(tasks);const expanded=startDateOf(task)!==previousStart||endDateOf(task)!==previousEnd;commit(`小步骤已安排到 ${target.date}${expanded?(task.todos.length===1?'，事项日期已跟随待办':'，事项日期已自动扩展'):''}`);jumpToTask(task.id,target.date,ctx.id);}}catch(error){toast(error.message);}
+    try{const previousStart=startDateOf(task),previousEnd=endDateOf(task);if(scheduleTodo(task,ctx.id,target.date,target.targetTodoId,target.after)){if(startDateOf(task)!==previousStart)task.order=tasksStartingOn(tasks,startDateOf(task)).filter(item=>item.id!==task.id).length;normalize(tasks);const expanded=startDateOf(task)!==previousStart||endDateOf(task)!==previousEnd;commit(`小步骤已安排到 ${target.date}${expanded?(task.todos.length===1?'，事项日期已跟随待办':'，事项日期已自动扩展'):''}`);jumpToTask(task.id,target.date,ctx.id);}}catch(error){toast(error.message);}
   },
   onReorder:ctx=>{if(ctx.scope==='editor')renderTodoEditor();else commit('已调整待办顺序');}
 });
@@ -287,7 +307,7 @@ void connect();
 let diskInfo=null;
 async function showBackupInfo(){
   $('#backupDialog').showModal();$('#backupDetails').textContent='正在检查备份…';
-  try{const response=await fetch('/api/backup-info',{cache:'no-store'});if(!response.ok)throw Error('读取备份信息失败');diskInfo=await response.json();$('#dataPath').textContent=diskInfo.dataPath;$('#backupPath').textContent=diskInfo.backupPath;$('#backupDetails').textContent=diskInfo.backup?`最新版备份：${new Date(diskInfo.backup.updatedAt).toLocaleString()} · ${diskInfo.backup.taskCount} 条事项 · ${Math.max(1,Math.ceil(diskInfo.backup.bytes/1024))} KB`:'暂未生成备份；首次成功保存后会生成。';$('#restoreDiskBackup').disabled=!diskInfo.backup;$('#downloadDiskBackup').disabled=!diskInfo.backup;}
+  try{const response=await fetch('/api/backup-info',{cache:'no-store'});if(!response.ok)throw Error('读取备份信息失败');diskInfo=await response.json();$('#dataPath').textContent=diskInfo.dataPath;$('#backupPath').textContent=diskInfo.backupPath;$('#backupDetails').textContent=diskInfo.backup?`最新版备份：${new Date(diskInfo.backup.updatedAt).toLocaleString()} · ${diskInfo.backup.taskCount} 条事项、${diskInfo.backup.noteCount||0} 篇小感想 · ${Math.max(1,Math.ceil(diskInfo.backup.bytes/1024))} KB`:'暂未生成备份；首次成功保存后会生成。';$('#restoreDiskBackup').disabled=!diskInfo.backup;$('#downloadDiskBackup').disabled=!diskInfo.backup;}
   catch(error){$('#backupDetails').textContent=error.message;}
 }
 $('#backupInfo').onclick=showBackupInfo;
@@ -297,6 +317,6 @@ $('#restoreDiskBackup').onclick=async()=>{
   if(!diskInfo?.backup)return;
   if(sync.dirty){toast('当前有未保存修改，请先导出备份或等待保存成功');return;}
   if(!confirm('用最新版备份恢复主文件？这会替换当前计划。最新版备份不包含更早历史。'))return;
-  try{const response=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json','X-Youxu-Client':'6'},body:JSON.stringify({baseRevision:sync.ready?sync.revision:null,backupDigest:diskInfo.backup.digest})});const data=await response.json();if(!response.ok)throw Error(data.error||'恢复失败');$('#backupDialog').close();location.reload();}
+  try{const response=await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'application/json','X-Youxu-Client':'7'},body:JSON.stringify({baseRevision:sync.ready?sync.revision:null,backupDigest:diskInfo.backup.digest})});const data=await response.json();if(!response.ok)throw Error(data.error||'恢复失败');$('#backupDialog').close();location.reload();}
   catch(error){toast(error.message);}
 };

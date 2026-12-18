@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {setTodoExecutionDate} from '../web/model.js';
+import {setTodoExecutionDate,sortTodosByDate} from '../web/model.js';
 import {todoHandle,todoControls} from '../web/todo-sort.js';
 import {todoImagesHTML} from '../web/todo-images.js';
 const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
@@ -10,7 +10,7 @@ const source=app.slice(app.indexOf('function readTodoEditor()'),app.indexOf("$('
 function editor(todo,date=todo.startDate||''){
  const input={value:date,validity:{valid:true}},host={innerHTML:''};
  const row={dataset:{id:todo.id},querySelector(selector){return selector==='input[type=text]'?{value:todo.text}:selector==='input[type=checkbox]'?{checked:todo.done}:input;}};
- const context=vm.createContext({$:()=>host,$$:()=>[row],draftTodos:[todo],defaultTodoDates:new Set(),setTodoExecutionDate,escape:String,todoHandle,todoControls,todoImagesHTML});
+ const context=vm.createContext({$:()=>host,$$:()=>[row],draftTodos:[todo],defaultTodoDates:new Set(),setTodoExecutionDate,sortTodosByDate,escape:String,todoHandle,todoControls,todoImagesHTML});
  vm.runInContext(source,context);return {read:()=>vm.runInContext('readTodoEditor()',context),render:()=>{vm.runInContext('renderTodoEditor()',context);return host.innerHTML;},input};
 }
 const legacy=()=>({id:'one',text:'步骤',done:true,startDate:'2026-12-16',endDate:'2026-12-17',start:'14:00',end:'16:00',images:[{id:'img',data:'data:image/png;base64,AA=='}]});

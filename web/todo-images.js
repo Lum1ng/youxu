@@ -17,9 +17,9 @@ export function validateTodoImages(value){
 }
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function todoImagesHTML(todo,editing=false){
+export function todoImagesHTML(todo,editing=false,showAddButton=editing){
   const images=todo.images??[];
-  return `${editing?`<button type="button" class="todo-image-add" data-add-image="${esc(todo.id)}">＋ 添加图片<span>也可在输入框粘贴</span></button>`:''}${images.length?`<div class="todo-images">${images.map((image,i)=>`<div class="todo-image"><button type="button" data-preview-image="${esc(image.id)}" aria-label="放大小步骤图片 ${i+1}"><img src="${esc(image.data)}" alt="小步骤附图 ${i+1}" loading="lazy"></button>${editing?`<button type="button" class="todo-image-remove" data-remove-image="${esc(image.id)}" data-image-todo="${esc(todo.id)}" aria-label="移除小步骤图片 ${i+1}">×</button>`:''}</div>`).join('')}</div>`:''}`;
+  return `${editing&&showAddButton?`<button type="button" class="todo-image-add" data-add-image="${esc(todo.id)}">＋ 添加图片<span>也可在输入框粘贴</span></button>`:''}${images.length?`<div class="todo-images">${images.map((image,i)=>`<div class="todo-image"><button type="button" data-preview-image="${esc(image.id)}" aria-label="放大小步骤图片 ${i+1}"><img src="${esc(image.data)}" alt="小步骤附图 ${i+1}" loading="lazy"></button>${editing?`<button type="button" class="todo-image-remove" data-remove-image="${esc(image.id)}" data-image-todo="${esc(todo.id)}" aria-label="移除小步骤图片 ${i+1}">×</button>`:''}</div>`).join('')}</div>`:''}`;
 }
 
 async function prepareImage(file){

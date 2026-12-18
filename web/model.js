@@ -75,6 +75,11 @@ export function moveTodo(todos,id,targetId,after=false){
   todos.splice(destination,0,todo);
   return from!==destination;
 }
+// Stable within each date: preserve the user's manual order, completion state,
+// and legacy time ranges. Unscheduled steps belong after all dated steps.
+export function sortTodosByDate(todos){
+  return todos.sort((a,b)=>(a.startDate||'9999-12-32').localeCompare(b.startDate||'9999-12-32'));
+}
 export function setTodoExecutionDate(todo,date){
   if(date!==''&&!validDate(date))throw Error('请填写有效的小步骤执行日期');
   if(!date){for(const field of ['startDate','endDate','start','end'])delete todo[field];return;}
@@ -98,15 +103,18 @@ export function expandTaskToTodos(task){
   if(from===startDateOf(task)&&to===endDateOf(task))return false;
   Object.assign(task,{date:from,startDate:from,endDate:to});return true;
 }
-export function scheduleTodo(task,id,date){
+export function scheduleTodo(task,id,date,targetId=null,after=false){
   const todo=task?.todos.find(item=>item.id===id);if(!todo)return false;
+  if(targetId&&(targetId===id||!task.todos.some(item=>item.id===targetId)))return false;
   if(!validDate(date))throw Error('请拖到有效的日历日期');
   const duration=todo.startDate?dayDistance(todo.startDate,todo.endDate||todo.startDate):0;
   const endDate=shiftedDate(date,duration);
   const next={...todo,startDate:date,endDate,start:todo.start||'',end:todo.end||''};
   const proposal={...task,todos:task.todos.map(item=>item===todo?next:item)},changed=expandTaskToTodos(proposal);
-  if(todo.startDate===date&&(todo.endDate||date)===endDate&&!changed)return false;
+  const reordered=targetId?moveTodo(proposal.todos,id,targetId,after):false;
+  if(todo.startDate===date&&(todo.endDate||date)===endDate&&!changed&&!reordered)return false;
   Object.assign(todo,next);
+  if(reordered)moveTodo(task.todos,id,targetId,after);
   if(changed)Object.assign(task,{date:proposal.date,startDate:proposal.startDate,endDate:proposal.endDate});
   return true;
 }
